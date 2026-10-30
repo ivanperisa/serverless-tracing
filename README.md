@@ -96,7 +96,7 @@ Every experiment runs the same function code. Choose the mode at deploy time, fo
 
 ## Workstreams
 
-Each workstream has an issue with a map of its part of the system, a first task, and a finish line.
+Each workstream has an issue with a map of its part of the system, a first task, and a finish line. The [interactive map](https://ivanperisa.github.io/serverless-tracing-map/) shows how they all connect.
 
 | Workstream | Directory | Issue |
 |---|---|---|
