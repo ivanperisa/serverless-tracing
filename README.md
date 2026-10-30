@@ -1,16 +1,14 @@
 # Reducing Latency and Cost in Serverless Tracing
 
-Functions on Knative usually wait for trace data to be sent over the network before they respond. Here, a function writes each span to a Unix domain socket instead and responds right away. A Go sidecar in the same pod batches the spans, sends them to Jaeger, and flushes what is left when the pod shuts down.
+Functions on Knative usually wait for trace data to be sent over the network before they respond. Here, a function writes each span to a Unix domain socket and responds right away. A Go sidecar in the same pod batches the spans, sends them to Jaeger, and flushes what's left when the pod shuts down.
 
-We compare this with standard OpenTelemetry export on latency, trace completeness during scale-to-zero, and resource cost. See [architecture](docs/architecture.md).
+We compare this with standard OpenTelemetry export on latency, trace completeness during scale-to-zero, and resource cost.
 
-## Status
-
-This is a walking skeleton: a span travels from a function through the sidecar to Jaeger, but the real logic is not built yet. Look for `TODO` comments and the workstreams below. Read [open questions](docs/open-questions.md) before starting, because some of them affect the validity of our results.
+**Status:** this is a working base layer. A span travels from a function through the sidecar to Jaeger, and Kafka delivers messages to `order-writer`, but most of the real logic isn't built yet. See [Workstreams](#workstreams).
 
 ## Quick start
 
-First follow the [setup for your system](#setup). Then create a cluster, deploy the functions, and check that traces arrive:
+After [setup](#setup), create a cluster, deploy the functions, and check that traces arrive:
 
 ```bash
 make up
@@ -19,27 +17,29 @@ make deploy
 make smoke
 ```
 
-Then open the Jaeger UI at <http://localhost:16686>. Run `make down` to delete the cluster, and `make help` to list every command.
+`make smoke` prints a link to the trace. You can also browse traces in the Jaeger UI at <http://localhost:16686>.
 
-Choose the cluster size that fits your work and memory:
-
-| Command | Installs | Docker memory |
-|---|---|---|
-| `make up` | Knative Serving, Jaeger | Works with 4 GB |
-| `make up-kafka` | Above, plus Eventing and Kafka | Works with 4 GB, using about 3 GB |
-| `make up-full` | Above, plus PostgreSQL, Prometheus and Grafana | Unstable with 4 GB; probably needs about 8 GB, not yet tested |
-
-After `make up-kafka` or `make up-full`, run `make deploy-eventing` to connect Kafka to `order-writer`.
-
-Functions are served on port 8080 and routed by `Host` header:
+To send a request yourself:
 
 ```bash
 curl -i -X POST -H 'Host: order-api.functions.knative.test' http://localhost:8080/orders
 ```
 
+Run `make down` to delete the cluster, and `make help` to list every command.
+
+## Cluster sizes
+
+| Command | Installs | Docker memory |
+|---|---|---|
+| `make up` | Knative Serving, Jaeger | 4 GB |
+| `make up-kafka` | Above, plus Eventing and Kafka | 4 GB |
+| `make up-full` | Above, plus PostgreSQL, Prometheus and Grafana | 6 GB; unstable at 4 GB |
+
+After `make up-kafka` or `make up-full`, run `make deploy-eventing` to connect Kafka to `order-writer`. With `make up-full`, Grafana is at <http://localhost:3000> (username and password `admin`).
+
 ## Setup
 
-You need Docker with at least 4 GB of memory, plus Go, kind, kubectl, helm, k6, Python 3 and make. Run `make check-tools` afterwards to confirm everything is found.
+You need Docker, Go, kind, kubectl, helm, k6, Python 3 and make. Run `make check-tools` to confirm everything is found.
 
 ### macOS
 
@@ -51,7 +51,7 @@ brew install go kind helm k6 kubectl
 
 ### Windows
 
-The project runs inside WSL2, because it depends on `make` and bash. Running natively in PowerShell or CMD isn't supported.
+The project runs inside WSL2, because it depends on `make` and bash. PowerShell and CMD aren't supported.
 
 1. In PowerShell, run `wsl --install -d Ubuntu-24.04`, then restart if asked.
 2. Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) with the WSL2 backend.
@@ -73,56 +73,50 @@ Install [Docker Engine](https://docs.docker.com/engine/install/). On Ubuntu or D
 scripts/install-tools-linux.sh
 ```
 
-### Docker memory
+### Changing Docker's memory
 
-| System | How to change the limit |
+| System | How |
 |---|---|
 | macOS | Docker Desktop: **Settings > Resources > Memory** |
-| Windows | Set `memory=8GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, then run `wsl --shutdown` in PowerShell |
-| Linux | No limit by default: Docker can use all the machine's memory |
+| Windows | Set `memory=6GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, then run `wsl --shutdown` in PowerShell |
+| Linux | Nothing to change: Docker can use all the machine's memory by default |
 
 Leave at least 2 GB for your operating system.
 
 ## Tracing modes
 
-Every experiment runs the same function code. Select the mode at deploy time, for example `make deploy MODE=none`.
+Every experiment runs the same function code. Choose the mode at deploy time, for example `make deploy MODE=none`.
 
 | Mode | Behaviour | Status |
 |---|---|---|
 | `none` | No tracing, the baseline | Works |
-| `otel-sync` | OpenTelemetry, blocks the request (`SimpleSpanProcessor`) | To do, exits at startup |
-| `otel-batch` | OpenTelemetry, background thread (`BatchSpanProcessor`) | To do, exits at startup |
+| `otel-sync` | OpenTelemetry, blocks the request | Not built: exits at startup |
+| `otel-batch` | OpenTelemetry, exports in the background | Not built: exits at startup |
 | `uds` | Socket and sidecar, our design | Works, with a stub sidecar |
 
 ## Workstreams
 
-Each workstream owns a directory, so five people can work without blocking each other.
+Each workstream has an issue with a map of its part of the system, a first task, and a finish line.
 
-| Workstream | Directory | Builds | Owner |
-|---|---|---|---|
-| Tracing client | `client/` | OpenTelemetry modes, nested spans, overhead benchmark | TBD |
-| Sidecar | `sidecar/` | Bounded buffer, batching, SIGTERM flush, retries, metrics | TBD |
-| Demo pipeline | `functions/`, `deploy/functions/eventing/` | Kafka publish, CloudEvent handling, trace propagation, PostgreSQL | TBD |
-| Platform and observability | `deploy/` | Dashboards, sidecar metrics scraping, autoscaler settings | TBD |
-| Experiments and report | `experiments/` | Final k6 scenarios, experiment runs, analysis, KPI evaluation | TBD |
+| Workstream | Directory | Issue |
+|---|---|---|
+| Sidecar | `sidecar/` | [#1](https://github.com/ivanperisa/serverless-tracing/issues/1) |
+| Pipeline | `functions/`, `deploy/functions/eventing/` | [#2](https://github.com/ivanperisa/serverless-tracing/issues/2) |
+| Client | `client/` | [#3](https://github.com/ivanperisa/serverless-tracing/issues/3) |
+| Platform | `deploy/` | [#4](https://github.com/ivanperisa/serverless-tracing/issues/4) |
+| Experiments | `experiments/` | [#5](https://github.com/ivanperisa/serverless-tracing/issues/5) |
 
-The client and sidecar meet at the [span contract](docs/span-contract.md). Changing it needs approval from both owners.
+Before you start, read the [open questions](docs/open-questions.md), because some of them affect the validity of our results.
 
-## Repository layout
+## Documentation
 
-```text
-client/       Python tracing library
-sidecar/      Go helper sidecar
-contract/     Example spans tested by both client and sidecar
-functions/    order-api and order-writer demo functions
-deploy/       Cluster setup, platform components and Knative manifests
-experiments/  k6 scripts, protocols and analysis
-docs/         Architecture, span contract, decisions and open questions
-scripts/      End-to-end smoke test
-```
+- [Architecture](docs/architecture.md)
+- [Span contract](docs/span-contract.md): the format shared by the client and sidecar. Changing it needs approval from both owners.
+- [Decisions](docs/decisions/README.md)
+- [Experiments](experiments/README.md)
 
 ## Working together
 
 - Branch from `main` and open a PR. CI must pass and one person must review.
 - Run `make test lint` before pushing.
-- Record decisions that affect others in `docs/decisions/`.
+- Record decisions that affect other workstreams in `docs/decisions/`.
