@@ -1,0 +1,10 @@
+# Fill in GitHub usernames once workstreams are assigned (see README.md).
+# Lines stay commented out until then, because GitHub rejects unknown owners.
+#
+# /client/        @tracing-client-owner
+# /contract/      @tracing-client-owner @sidecar-owner
+# /docs/span-contract.md @tracing-client-owner @sidecar-owner
+# /sidecar/       @sidecar-owner
+# /functions/     @pipeline-owner
+# /deploy/        @platform-owner
+# /experiments/   @experiments-owner

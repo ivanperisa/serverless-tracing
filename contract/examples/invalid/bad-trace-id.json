@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "trace_id": "not-hex",
+  "span_id": "00f067aa0ba902b7",
+  "name": "order-api.create_order",
+  "service": "order-api",
+  "start_unix_nano": 1793404800000000000,
+  "end_unix_nano": 1793404800002000000
+}

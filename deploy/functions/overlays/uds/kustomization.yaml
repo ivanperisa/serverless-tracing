@@ -1,0 +1,41 @@
+# Our design: the function writes to a socket shared with the helper sidecar.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target:
+      group: serving.knative.dev
+      kind: Service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: uds
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+          - name: sltrace-socket
+            mountPath: /var/run/sltrace
+      - op: add
+        path: /spec/template/spec/containers/-
+        value:
+          name: sidecar
+          image: dev.local/sltrace-sidecar:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SLTRACE_OTLP_ENDPOINT
+              value: http://jaeger.observability.svc.cluster.local:4318
+          volumeMounts:
+            - name: sltrace-socket
+              mountPath: /var/run/sltrace
+          resources:
+            requests:
+              cpu: 25m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+          - name: sltrace-socket
+            emptyDir: {}

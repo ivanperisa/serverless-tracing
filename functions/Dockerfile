@@ -1,0 +1,10 @@
+# Build from the repo root so the image can include the tracing client:
+#   docker build -f functions/Dockerfile --build-arg FUNCTION=order-api .
+FROM python:3.13-slim
+ARG FUNCTION
+ENV PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY client ./client
+RUN pip install --no-cache-dir --root-user-action=ignore ./client
+COPY functions/${FUNCTION}/main.py ./main.py
+ENTRYPOINT ["python", "/app/main.py"]

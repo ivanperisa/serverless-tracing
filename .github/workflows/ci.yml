@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e 'client[dev]'
+      - run: ruff check client functions scripts
+      - run: ruff format --check client functions scripts
+      - run: pytest
+        working-directory: client
+
+  sidecar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sidecar/go.mod
+      - name: Check formatting
+        working-directory: sidecar
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+        working-directory: sidecar
+      - run: go test -race ./...
+        working-directory: sidecar
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render every tracing mode
+        run: |
+          for mode in none otel-sync otel-batch uds; do
+            kubectl kustomize "deploy/functions/overlays/$mode" > /dev/null
+          done
+
+  # Follows the README's Windows setup, apart from Docker and the cluster.
+  windows-wsl:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: wsl-bash {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Vampire/setup-wsl@v7
+        with:
+          distribution: Ubuntu-24.04
+      - run: scripts/install-tools-linux.sh
+      - run: make test lint
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f functions/Dockerfile --build-arg FUNCTION=order-api .
+      - run: docker build -f functions/Dockerfile --build-arg FUNCTION=order-writer .
+      - run: docker build sidecar

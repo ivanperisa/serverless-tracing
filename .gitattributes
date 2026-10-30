@@ -1,0 +1,2 @@
+# Windows line endings would break shell scripts and the images built from them.
+* text=auto eol=lf

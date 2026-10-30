@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "span_id": "b7ad6b7169203331",
+  "parent_span_id": "00f067aa0ba902b7",
+  "name": "order-writer.store_order",
+  "service": "order-writer",
+  "start_unix_nano": 1793404800010000000,
+  "end_unix_nano": 1793404800014000000,
+  "status": "error",
+  "attributes": {
+    "order.id": "ord-42",
+    "order.items": 3,
+    "order.total": 19.5,
+    "db.retried": false
+  }
+}

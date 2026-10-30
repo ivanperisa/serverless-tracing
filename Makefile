@@ -1,0 +1,76 @@
+MODE ?= uds
+CLUSTER := sltrace
+IMAGES := dev.local/order-api:dev dev.local/order-writer:dev dev.local/sltrace-sidecar:dev
+VENV := client/.venv
+
+.DEFAULT_GOAL := help
+
+.PHONY: help
+help: ## Show this help
+	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
+
+.PHONY: check-tools
+check-tools: ## Check that the required tools are installed
+	@for tool in docker kind kubectl helm k6 go python3; do \
+		command -v $$tool >/dev/null || { echo "Missing: $$tool"; exit 1; }; \
+	done; \
+	docker info >/dev/null 2>&1 || { echo "Docker is not running"; exit 1; }; \
+	echo "All tools found"
+
+.PHONY: up
+up: check-tools ## Create the cluster with Knative Serving and Jaeger
+	deploy/cluster/up.sh core
+
+.PHONY: up-full
+up-full: check-tools ## Create the cluster with every component
+	deploy/cluster/up.sh full
+
+.PHONY: down
+down: ## Delete the cluster
+	kind delete cluster --name $(CLUSTER)
+
+.PHONY: build
+build: ## Build the images and load them into the cluster
+	docker build -t dev.local/order-api:dev -f functions/Dockerfile --build-arg FUNCTION=order-api .
+	docker build -t dev.local/order-writer:dev -f functions/Dockerfile --build-arg FUNCTION=order-writer .
+	docker build -t dev.local/sltrace-sidecar:dev sidecar
+	kind load docker-image --name $(CLUSTER) $(IMAGES)
+
+.PHONY: deploy
+deploy: ## Deploy the functions, e.g. make deploy MODE=none (none|otel-sync|otel-batch|uds)
+	kubectl apply -k deploy/functions/overlays/$(MODE)
+	kubectl wait ksvc --all -n functions --for=condition=Ready --timeout=180s
+
+.PHONY: deploy-eventing
+deploy-eventing: ## Connect Kafka to order-writer (needs up-full)
+	kubectl apply -f deploy/functions/eventing/kafka-source.yaml
+
+.PHONY: smoke
+smoke: ## Check that spans from both functions reach Jaeger (needs MODE=uds)
+	python3 scripts/smoke.py
+
+$(VENV)/.installed: client/pyproject.toml
+	python3 -m venv $(VENV)
+	$(VENV)/bin/pip install --quiet -e 'client[dev]'
+	touch $@
+
+.PHONY: test
+test: test-client test-sidecar ## Run all unit tests
+
+.PHONY: test-client
+test-client: $(VENV)/.installed
+	cd client && .venv/bin/pytest
+
+.PHONY: test-sidecar
+test-sidecar:
+	cd sidecar && go test -race ./...
+
+.PHONY: lint
+lint: $(VENV)/.installed ## Run the formatters and linters in check mode
+	$(VENV)/bin/ruff check client functions scripts
+	$(VENV)/bin/ruff format --check client functions scripts
+	cd sidecar && test -z "$$(gofmt -l .)" && go vet ./...
+	kubectl kustomize deploy/functions/overlays/none > /dev/null
+	kubectl kustomize deploy/functions/overlays/otel-sync > /dev/null
+	kubectl kustomize deploy/functions/overlays/otel-batch > /dev/null
+	kubectl kustomize deploy/functions/overlays/uds > /dev/null

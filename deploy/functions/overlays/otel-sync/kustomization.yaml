@@ -1,0 +1,19 @@
+# Standard OpenTelemetry export that blocks the request (SimpleSpanProcessor).
+# The function exits at startup until the client implements this mode.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target:
+      group: serving.knative.dev
+      kind: Service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: otel-sync
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: http://jaeger.observability.svc.cluster.local:4318

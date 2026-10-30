@@ -1,0 +1,19 @@
+# kube-prometheus-stack, trimmed down to what Experiment 3 needs.
+alertmanager:
+  enabled: false
+kubeStateMetrics:
+  enabled: true
+nodeExporter:
+  enabled: false
+grafana:
+  # Local-only development value.
+  adminPassword: admin
+  service:
+    type: NodePort
+    nodePort: 31300
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    resources:
+      requests:
+        memory: 256Mi

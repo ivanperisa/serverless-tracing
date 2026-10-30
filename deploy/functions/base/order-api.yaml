@@ -1,0 +1,25 @@
+# Base configuration is the untraced baseline. Overlays add tracing to it.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: order-api
+  namespace: functions
+spec:
+  template:
+    spec:
+      containers:
+        - name: function
+          # Knative does not try to resolve dev.local images from a registry.
+          image: dev.local/order-api:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: SLTRACE_MODE
+              value: none
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
