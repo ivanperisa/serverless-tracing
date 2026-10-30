@@ -16,13 +16,16 @@ On Knative 1.24, pod specs show a `preStop` hook on both the function and the si
 
 **Also check the baseline:** the same drain gives in-function exporters time to finish too, so measure how much they really lose before assuming the sidecar improves on it. The result depends on whether the function flushes on SIGTERM.
 
-## 3. Trace context may not arrive as a Kafka header
+## 3. Which header holds the trace context after Kafka
 
-A KafkaSource delivers messages over HTTP as CloudEvents and may rename Kafka headers, possibly to something like `kafkaheadertraceparent`. Knative's own components may also change `traceparent`.
+A KafkaSource delivers messages over HTTP as CloudEvents. For a Kafka message with a `traceparent` header, a function received:
 
-**To do:** log every header `order-writer` receives from a real Kafka message, then document what the client should read. The goal of one trace across both functions depends on this.
+| HTTP header | Trace ID | Parent span |
+|---|---|---|
+| `Ce-Kafkaheadertraceparent` | Same as sent | Same as sent |
+| `Traceparent` | Same as sent | Different: a span that doesn't reach Jaeger |
 
-**Status:** still unanswered. An attempt with 4 GB of Docker memory failed: messages with a `traceparent` header reached the topic, but none reached a function, and the cluster was short of memory. Repeat this with more memory first. If delivery still fails, check the KafkaSource setup.
+**To do:** make `order-writer` read `Ce-Kafkaheadertraceparent` first, falling back to `traceparent` for direct HTTP calls. A temporary version of this linked the parent correctly for 52 of 52 messages, including one sent while `order-writer` was scaled to zero and a burst of 50. Those messages were sent by hand with `kafka-console-producer.sh`, because `order-api` doesn't publish to Kafka yet.
 
 ## 4. Kafka may hide the effect we are measuring
 

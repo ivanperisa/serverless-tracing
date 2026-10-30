@@ -21,9 +21,15 @@ make smoke
 
 Then open the Jaeger UI at <http://localhost:16686>. Run `make down` to delete the cluster, and `make help` to list every command.
 
-`make up` installs only Knative Serving and Jaeger. Use `make up-full` for Eventing, Kafka, PostgreSQL, Prometheus and Grafana. It installs with 4 GB of Docker memory, but the cluster then becomes unstable: webhooks restart and pods stay `Pending`. Give Docker more, probably 8 GB, although no larger size has been tested yet.
+Choose the cluster size that fits your work and memory:
 
-**Not tested yet:** delivery of a Kafka message to `order-writer` through the KafkaSource. See [open question 3](docs/open-questions.md#3-trace-context-may-not-arrive-as-a-kafka-header).
+| Command | Installs | Docker memory |
+|---|---|---|
+| `make up` | Knative Serving, Jaeger | Works with 4 GB |
+| `make up-kafka` | Above, plus Eventing and Kafka | Works with 4 GB, using about 3 GB |
+| `make up-full` | Above, plus PostgreSQL, Prometheus and Grafana | Unstable with 4 GB; probably needs about 8 GB, not yet tested |
+
+After `make up-kafka` or `make up-full`, run `make deploy-eventing` to connect Kafka to `order-writer`.
 
 Functions are served on port 8080 and routed by `Host` header:
 

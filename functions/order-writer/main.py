@@ -2,8 +2,8 @@
 
 TODO(pipeline owner):
   - parse the CloudEvent from the request
-  - read the trace context from the event, which may not arrive as a plain
-    traceparent header (see docs/open-questions.md, question 3)
+  - read the trace context from the right header (see docs/open-questions.md,
+    question 3)
   - store the order in PostgreSQL
 """
 
