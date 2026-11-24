@@ -74,8 +74,8 @@ Last updated: 24 November 2026, before the workstreams start.
 | PF3 | Done | `deploy/functions/` | The socket volume is an in-memory `emptyDir` |
 | PF4 | Not started | | Depends on SC8 |
 | PF5 | Done | `Makefile`, `deploy/cluster/up.sh`, `scripts/smoke.py` | Cluster sizes: `up`, `up-kafka`, `up-full` |
-| PF6 | Done | `.github/workflows/ci.yml` | Also checks pinned versions and the WSL setup |
-| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions and the host tools (kind, kubectl, helm, k6) are pinned in one file. The OpenTelemetry Python SDK is still open (CL6). |
+| PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. Also checks pinned versions and the WSL setup. |
+| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `check-tools` warns when the local Python isn't 3.13. The OpenTelemetry Python SDK is still open (CL6). |
 | PF8 | Not started | `experiments/README.md` | Documented, not automated |
 | PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Checked on a cluster: Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" work. Span counts wait for CL5 and SC6. |
 | PF10 | Done | `deploy/functions/base/` | Provisional target 1, burst capacity 0 (decision 0003). Re-check at integration. |

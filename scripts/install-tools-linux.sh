@@ -53,4 +53,10 @@ curl -fsSL "https://github.com/grafana/k6/releases/download/$K6_VERSION/k6-$K6_V
 tar -xzf "$work/k6.tar.gz" -C "$work"
 $sudo install -m 0755 "$work/k6-$K6_VERSION-linux-$arch/k6" /usr/local/bin/k6
 
+echo "Installing kubeconform $KUBECONFORM_VERSION"
+curl -fsSL "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-$arch.tar.gz" \
+  -o "$work/kubeconform.tar.gz"
+tar -xzf "$work/kubeconform.tar.gz" -C "$work"
+$sudo install -m 0755 "$work/kubeconform" /usr/local/bin/kubeconform
+
 echo "All tools installed"

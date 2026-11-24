@@ -75,8 +75,4 @@ lint: $(VENV)/.installed ## Run the formatters and linters in check mode
 	$(VENV)/bin/ruff format --check client functions scripts deploy/tests
 	cd sidecar && test -z "$$(gofmt -l .)" && go vet ./...
 	scripts/check-versions.sh
-	kubectl kustomize deploy/functions/overlays/none > /dev/null
-	kubectl kustomize deploy/functions/overlays/otel-sync > /dev/null
-	kubectl kustomize deploy/functions/overlays/otel-batch > /dev/null
-	kubectl kustomize deploy/functions/overlays/uds > /dev/null
-	kubectl kustomize deploy/platform/monitoring > /dev/null
+	scripts/validate-manifests.sh

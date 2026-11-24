@@ -40,13 +40,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check pinned versions
         run: scripts/check-versions.sh
-      - name: Render every tracing mode
+      - name: Install kubeconform
         run: |
-          for mode in none otel-sync otel-batch uds; do
-            kubectl kustomize "deploy/functions/overlays/$mode" > /dev/null
-          done
-      - name: Render the monitoring setup
-        run: kubectl kustomize deploy/platform/monitoring > /dev/null
+          source deploy/versions.env
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+      - name: Validate every tracing mode and the platform manifests
+        run: scripts/validate-manifests.sh
 
   # Follows the README's Windows setup, apart from Docker and the cluster.
   windows-wsl:

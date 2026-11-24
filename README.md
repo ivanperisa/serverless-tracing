@@ -41,14 +41,14 @@ After `make up-kafka` or `make up-full`, run `make deploy-eventing` to connect K
 
 ## Setup
 
-You need Docker, Go, kind, kubectl, helm, k6, Python 3 and make. Run `make check-tools` to confirm everything is found.
+You need Docker, Go, kind, kubectl, helm, k6, kubeconform, Python 3 and make. Run `make check-tools` to confirm everything is found.
 
 ### macOS
 
 Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/), then:
 
 ```bash
-brew install go kind helm k6 kubectl
+brew install go kind helm k6 kubectl kubeconform
 ```
 
 ### Windows
