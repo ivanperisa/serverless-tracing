@@ -45,6 +45,14 @@ install_serving() {
   # The sidecar shares its socket with the function through an emptyDir volume.
   kubectl patch configmap config-features -n knative-serving --type merge \
     -p '{"data":{"multi-container":"enabled","kubernetes.podspec-volumes-emptydir":"enabled"}}'
+  # Knative's metrics export is off by default. The autoscaler's concurrency and
+  # replica metrics feed Experiment 3 (plan PF9). Set in every profile, so the
+  # control plane does the same work whichever profile the functions run on.
+  kubectl patch configmap config-observability -n knative-serving --type merge \
+    -p '{"data":{"metrics-protocol":"prometheus"}}'
+  # Knative reads the metrics settings only at startup, so restart it to apply them.
+  kubectl rollout restart deployment -n knative-serving
+  kubectl rollout status deployment -n knative-serving --timeout=300s
   # Matches the port mapping in kind-config.yaml.
   kubectl patch service kourier -n kourier-system --type merge -p '{
     "spec": {"type": "NodePort", "ports": [
@@ -89,6 +97,8 @@ install_monitoring() {
     oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
     --version "$PROMETHEUS_STACK_VERSION" --namespace monitoring --create-namespace \
     --values "$root/deploy/platform/monitoring/values.yaml" --wait --timeout 10m
+  # Knative ServiceMonitors and the Grafana dashboard. They need the CRDs above.
+  kubectl apply -k "$root/deploy/platform/monitoring"
 }
 
 case "$profile" in

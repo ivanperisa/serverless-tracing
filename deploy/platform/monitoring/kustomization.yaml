@@ -1,0 +1,14 @@
+# Applied by deploy/cluster/up.sh after kube-prometheus-stack is installed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - knative-monitors.yaml
+configMapGenerator:
+  - name: sltrace-dashboard
+    namespace: monitoring
+    files:
+      - dashboards/sltrace.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

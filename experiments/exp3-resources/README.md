@@ -18,8 +18,11 @@ RATES=5,10,20 STEP_DURATION=1m k6 run experiments/exp3-resources/stepped.js
 | Sidecar memory | `container_memory_rss{namespace="functions", container="sidecar"}` | K5 |
 | Sidecar CPU | `rate(container_cpu_usage_seconds_total{namespace="functions", container="sidecar"}[1m])` | K5 |
 | Function container CPU and memory | Same queries with `container="function"` | K6, K7 |
-| Observed request concurrency | Knative autoscaler metrics, not scraped yet (PF9) | K6 |
-| Desired and actual replicas | Knative autoscaler metrics, and `kube_deployment_status_replicas{namespace="functions"}` | K6 |
+| Observed request concurrency | `kn_revision_concurrency_stable{k8s_namespace_name="functions"}` | K6 |
+| Desired and allocated replicas | `kn_revision_pods_desired` and `kn_revision_pods_count`, same labels | K6 |
+| Active memory of all function pods | `sum(container_memory_working_set_bytes{namespace="functions", container=~"function\|sidecar"})` | K7 |
+
+The Grafana dashboard **Serverless tracing** shows all of these. The Knative metric names follow the OpenTelemetry-to-Prometheus mapping and still need checking on a running cluster.
 
 **Calculate:**
 

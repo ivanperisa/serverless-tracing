@@ -22,3 +22,7 @@ Set these annotations in `deploy/functions/base/`, so that both functions get th
 - E1 and E3 run under the same autoscaling. In E1, modes with slower requests may get more replicas, which is part of what RQ1 and RQ3 measure.
 - The value is a guess. At integration, measure each mode's request duration on the cluster. If `otel-sync` doesn't add replicas at E3's rates, or `none` already scales out, change the target here and record why.
 - Scale-from-zero still goes through the activator, which affects E2 and the first requests of every run.
+
+## Observed
+
+On 24 November, 30 req/s from zero in `uds` mode scaled `order-api` to 28 pods in panic mode before it settled back to 1 pod (see R6 in `docs/risks.md`). The target works as intended once the function is warm. Cold starts, though, need a warm-up or `min-scale` in E1 and E3, and possibly a `max-scale` cap. Decide this at integration.
