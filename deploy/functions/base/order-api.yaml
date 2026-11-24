@@ -6,6 +6,13 @@ metadata:
   namespace: functions
 spec:
   template:
+    metadata:
+      annotations:
+        # Shared by every mode (plan PF10, decision 0003). Provisional values.
+        # A low target makes tracing overhead visible as extra replicas (R6).
+        autoscaling.knative.dev/target: "1"
+        # The activator leaves the request path once a pod runs (R5).
+        autoscaling.knative.dev/target-burst-capacity: "0"
     spec:
       containers:
         - name: function

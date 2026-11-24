@@ -75,10 +75,10 @@ Last updated: 24 November 2026, before the workstreams start.
 | PF4 | Not started | | Depends on SC8 |
 | PF5 | Done | `Makefile`, `deploy/cluster/up.sh`, `scripts/smoke.py` | Cluster sizes: `up`, `up-kafka`, `up-full` |
 | PF6 | Done | `.github/workflows/ci.yml` | Also checks pinned versions and the WSL setup |
-| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh` | The section 7 versions are pinned. kind, k6 and the OpenTelemetry Python SDK are pinned before the final runs. |
+| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions and the host tools (kind, kubectl, helm, k6) are pinned in one file. The OpenTelemetry Python SDK is still open (CL6). |
 | PF8 | Not started | `experiments/README.md` | Documented, not automated |
 | PF9 | Skeleton | `deploy/platform/monitoring/` | kube-prometheus-stack is installed. Knative autoscaler and span metrics aren't scraped, and there is no dashboard. |
-| PF10 | Open | `deploy/functions/base/` | Choose the concurrency target (R6) |
+| PF10 | Done | `deploy/functions/base/` | Provisional target 1, burst capacity 0 (decision 0003). Re-check at integration. |
 
 ## KPIs (K) and experiments (E), WS-experiments
 

@@ -9,7 +9,7 @@ The plan lists each risk with its impact, likelihood and mitigation, in [section
 | [R3: baseline exporters](#r3-baseline-exporters-lose-less-than-expected) | Open | Client, Experiments |
 | [R4: Kafka hiding overhead](#r4-kafka-hides-the-tracing-overhead) | Open | Pipeline |
 | [R5: measurement noise](#r5-measurement-noise) | Open | Experiments |
-| [R6: autoscaler defaults](#r6-autoscaler-defaults-hide-the-replica-effect) | Open | Platform |
+| [R6: autoscaler defaults](#r6-autoscaler-defaults-hide-the-replica-effect) | Mitigated, provisional | Platform |
 | [R7: late spans](#r7-late-spans-counted-as-lost) | Open | Experiments |
 | [R8: dependent workstreams](#r8-dependent-workstreams) | Tracking | All |
 
@@ -39,7 +39,9 @@ The plan lists each risk with its impact, likelihood and mitigation, in [section
 
 ## R6: autoscaler defaults hide the replica effect
 
-**Next:** choose a lower per-pod concurrency target (PF10) and set it in `deploy/functions/base/`, so that it is identical across modes. E3 already uses an open arrival-rate load.
+**Done so far:** a provisional per-pod target of 1 is set in `deploy/functions/base/` for every mode ([decision 0003](decisions/0003-autoscaling-target.md)), and E3 uses an open arrival-rate load.
+
+**Next:** at integration, measure each mode's request duration on the cluster and check that the target makes the replica effect visible.
 
 ## R7: late spans counted as lost
 
