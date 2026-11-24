@@ -21,5 +21,13 @@ expect sidecar/go.mod "go $GO_VERSION"
 expect sidecar/Dockerfile "FROM golang:$GO_VERSION-alpine"
 expect deploy/platform/postgres/postgres.yaml "image: postgres:$POSTGRES_VERSION-alpine"
 
+case "$GO_RELEASE" in
+  "$GO_VERSION" | "$GO_VERSION".*) ;;
+  *)
+    echo "deploy/versions.env: GO_RELEASE $GO_RELEASE is not a release of Go $GO_VERSION"
+    status=1
+    ;;
+esac
+
 [ "$status" -eq 0 ] && echo "Versions match deploy/versions.env"
 exit "$status"

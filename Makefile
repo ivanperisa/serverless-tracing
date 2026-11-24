@@ -10,12 +10,8 @@ help: ## Show this help
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
 .PHONY: check-tools
-check-tools: ## Check that the required tools are installed
-	@for tool in docker kind kubectl helm k6 go python3; do \
-		command -v $$tool >/dev/null || { echo "Missing: $$tool"; exit 1; }; \
-	done; \
-	docker info >/dev/null 2>&1 || { echo "Docker is not running"; exit 1; }; \
-	echo "All tools found"
+check-tools: ## Check the tools, their versions and the Linux kernel limits kind needs
+	@scripts/check-tools.sh
 
 .PHONY: up
 up: check-tools ## Create the cluster with Knative Serving and Jaeger

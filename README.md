@@ -75,6 +75,16 @@ Install [Docker Engine](https://docs.docker.com/engine/install/). On Ubuntu or D
 scripts/install-tools-linux.sh
 ```
 
+kind needs higher inotify limits than Ubuntu's defaults. Without them, kube-proxy crashes with "too many open files" and `make up` times out. Raise them permanently with:
+
+```bash
+printf 'fs.inotify.max_user_watches=524288\nfs.inotify.max_user_instances=512\n' \
+  | sudo tee /etc/sysctl.d/99-kind.conf
+sudo sysctl --system
+```
+
+`make check-tools` stops with this advice when the limits are too low.
+
 ### Changing Docker's memory
 
 | System | How |
