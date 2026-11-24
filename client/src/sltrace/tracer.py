@@ -1,12 +1,12 @@
 """Tracing client: measures spans and writes them to the sidecar's socket.
 
+Requirements: docs/plan.md, section 4.2 (CL1-CL7) and section 6 (modes).
 Walking-skeleton version. See docs/span-contract.md for the wire format.
 
-TODO(client owner):
-  - implement the otel-sync and otel-batch modes (see from_env)
-  - nested spans without passing traceparent around by hand
-  - expose the drop counter so experiments can report it
-  - benchmark the send path against the < 3 ms KPI
+TODO(CL6): implement the otel-sync and otel-batch modes (see from_env).
+TODO(CL2): nested spans without passing traceparent around by hand.
+TODO(CL5): report the drop counter so experiments can use it.
+TODO(CL7): benchmark the send path, including JSON encoding, against K1 (< 3 ms).
 """
 
 import json

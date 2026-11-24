@@ -1,0 +1,100 @@
+# Plan status
+
+The implementation status of every ID in the [technical plan](plan.md). Update a row in the same pull request that changes it.
+
+| Status | Meaning |
+|---|---|
+| Done | Implemented as the plan describes, and tested where possible |
+| Skeleton | A stub or partial version exists, with a `TODO(<ID>)` where the rest goes |
+| Not started | Nothing exists yet |
+| Open | Needs a choice that the plan leaves to a workstream |
+
+Last updated: 24 November 2026, before the workstreams start.
+
+## Tracing client (CL), WS-client
+
+| ID | Status | Where | Notes |
+|---|---|---|---|
+| CL1 | Done | `client/src/sltrace/tracer.py` | Invalid or all-zero IDs start a new trace |
+| CL2 | Skeleton | `client/src/sltrace/tracer.py` | One span per function. Nested spans are not built. |
+| CL3 | Done | `client/src/sltrace/tracer.py` | Tested against `contract/examples/` |
+| CL4 | Done | `client/src/sltrace/tracer.py` | |
+| CL5 | Skeleton | `Tracer.dropped` | Counted but not reported anywhere |
+| CL6 | Skeleton | `client/src/sltrace/tracer.py` | `none` and `uds` work. `otel-sync` and `otel-batch` exit at startup. |
+| CL7 | Not started | | |
+
+## Helper sidecar (SC), WS-sidecar
+
+| ID | Status | Where | Notes |
+|---|---|---|---|
+| SC1 | Skeleton | `sidecar/cmd/sidecar/main.go` | Reads the socket, but there is no buffer |
+| SC2 | Done | `sidecar/internal/otlp/` | OpenTelemetry Go `otlptracehttp` client |
+| SC3 | Not started | | Each span is exported as it arrives |
+| SC4 | Not started | `sidecar/internal/otlp/` | Retries are switched off until the policy is chosen |
+| SC5 | Not started | | Exits on SIGTERM without flushing |
+| SC6 | Not started | | |
+| SC7 | Skeleton | `sidecar/Dockerfile`, `deploy/functions/overlays/uds/` | Static binary on distroless, 64 MiB limit. RSS is not measured yet. |
+| SC8 | Not started | | Only the socket path and endpoint are configurable |
+
+## Trace context (CTX)
+
+| ID | Status | Where | Notes |
+|---|---|---|---|
+| CTX1 | Done | `client/src/sltrace/tracer.py`, `functions/order-api/main.py` | |
+| CTX2 | Not started | `functions/order-api/main.py` | Waits for PL1 |
+| CTX3 | Not started | `functions/order-writer/main.py` | The header was verified by hand: see [architecture.md](architecture.md#trace-context) |
+
+## Demo pipeline (PL), WS-pipeline
+
+| ID | Status | Where | Notes |
+|---|---|---|---|
+| PL1 | Skeleton | `functions/order-api/main.py` | Returns 202 with the trace ID, but doesn't publish to Kafka |
+| PL2 | Skeleton | `deploy/functions/eventing/kafka-source.yaml` | Delivery works. `order-writer` doesn't parse the CloudEvent. |
+| PL3 | Not started | `functions/order-writer/main.py` | PostgreSQL is deployed by `make up-full` |
+| PL4 | Not started | | |
+| PL5 | Not started | | |
+| PL6 | Not started | | |
+| PL7 | Done | `functions/` | FastAPI on uvicorn, pinned in `functions/requirements.txt` |
+
+## Tracing modes (M)
+
+| ID | Status | Where | Notes |
+|---|---|---|---|
+| M-none | Done | `deploy/functions/overlays/none/` | Does no tracing work |
+| M-otel-sync | Skeleton | `deploy/functions/overlays/otel-sync/` | Overlay exists. The function exits at startup (CL6). |
+| M-otel-batch | Skeleton | `deploy/functions/overlays/otel-batch/` | Overlay exists. The function exits at startup (CL6). |
+| M-uds | Skeleton | `deploy/functions/overlays/uds/` | Works end to end with the sidecar skeleton |
+
+## Platform, build and deployment (PF), WS-platform
+
+| ID | Status | Where | Notes |
+|---|---|---|---|
+| PF1 | Done | `docs/span-contract.md`, `contract/examples/` | Both test suites read the examples |
+| PF2 | Done | `Makefile`, `functions/Dockerfile`, `sidecar/Dockerfile` | |
+| PF3 | Done | `deploy/functions/` | The socket volume is an in-memory `emptyDir` |
+| PF4 | Not started | | Depends on SC8 |
+| PF5 | Done | `Makefile`, `deploy/cluster/up.sh`, `scripts/smoke.py` | Cluster sizes: `up`, `up-kafka`, `up-full` |
+| PF6 | Done | `.github/workflows/ci.yml` | Also checks pinned versions and the WSL setup |
+| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh` | The section 7 versions are pinned. kind, k6 and the OpenTelemetry Python SDK are pinned before the final runs. |
+| PF8 | Not started | `experiments/README.md` | Documented, not automated |
+| PF9 | Skeleton | `deploy/platform/monitoring/` | kube-prometheus-stack is installed. Knative autoscaler and span metrics aren't scraped, and there is no dashboard. |
+| PF10 | Open | `deploy/functions/base/` | Choose the concurrency target (R6) |
+
+## KPIs (K) and experiments (E), WS-experiments
+
+| ID | Status | Where | Notes |
+|---|---|---|---|
+| E1 | Skeleton | `experiments/exp1-latency/` | Constant-rate k6 script. No warm-up handling or repetitions yet. |
+| E2 | Skeleton | `experiments/exp2-scale-zero/` | Burst k6 script. No Jaeger counting yet. |
+| E3 | Skeleton | `experiments/exp3-resources/` | Stepped open arrival-rate k6 script. No metric export yet. |
+| K1 | Not started | | Needs CL7 and PL6 |
+| K2 | Not started | | Needs SC5 and the Jaeger counting script |
+| K3 | Not started | | Needs CL6 |
+| K4 | Not started | | Needs CL6 and PL6 |
+| K5 | Not started | | Needs PF9 |
+| K6 | Not started | | Needs PF9 and PF10 |
+| K7 | Not started | | Needs PF9 |
+
+## Risks (R)
+
+The status and findings for R1–R8 are in [risks.md](risks.md).

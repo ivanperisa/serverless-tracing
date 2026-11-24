@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/hex"
 	"io"
 	"net"
 	"net/http"
@@ -12,22 +12,26 @@ import (
 	"testing"
 	"time"
 
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ivanperisa/serverless-tracing/sidecar/internal/otlp"
 )
 
 const validExample = "../../../contract/examples/valid/full.json"
 
 func TestRunExportsSpansFromSocket(t *testing.T) {
-	requests := make(chan map[string]any, 1)
+	requests := make(chan *coltracepb.ExportTraceServiceRequest, 1)
 	jaeger := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/traces" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		body, _ := io.ReadAll(r.Body)
-		var decoded map[string]any
-		if err := json.Unmarshal(body, &decoded); err != nil {
+		decoded := &coltracepb.ExportTraceServiceRequest{}
+		if err := proto.Unmarshal(body, decoded); err != nil {
 			t.Errorf("decode request: %v", err)
 		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
 		requests <- decoded
 	}))
 	defer jaeger.Close()
@@ -42,7 +46,11 @@ func TestRunExportsSpansFromSocket(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, socketPath, otlp.NewExporter(jaeger.URL)) }()
+	exporter, err := otlp.NewExporter(ctx, jaeger.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- run(ctx, socketPath, exporter) }()
 
 	example, err := os.ReadFile(validExample)
 	if err != nil {
@@ -59,17 +67,15 @@ func TestRunExportsSpansFromSocket(t *testing.T) {
 
 	select {
 	case got := <-requests:
-		resource := got["resourceSpans"].([]any)[0].(map[string]any)
-		scope := resource["scopeSpans"].([]any)[0].(map[string]any)
-		exported := scope["spans"].([]any)[0].(map[string]any)
-		if exported["traceId"] != "4bf92f3577b34da6a3ce929d0e0e4736" {
-			t.Errorf("unexpected traceId %v", exported["traceId"])
+		exported := got.GetResourceSpans()[0].GetScopeSpans()[0].GetSpans()[0]
+		if id := hex.EncodeToString(exported.GetTraceId()); id != "4bf92f3577b34da6a3ce929d0e0e4736" {
+			t.Errorf("unexpected traceId %s", id)
 		}
-		if exported["parentSpanId"] != "00f067aa0ba902b7" {
-			t.Errorf("unexpected parentSpanId %v", exported["parentSpanId"])
+		if id := hex.EncodeToString(exported.GetParentSpanId()); id != "00f067aa0ba902b7" {
+			t.Errorf("unexpected parentSpanId %s", id)
 		}
-		if exported["startTimeUnixNano"] != "1793404800010000000" {
-			t.Errorf("unexpected startTimeUnixNano %v", exported["startTimeUnixNano"])
+		if start := exported.GetStartTimeUnixNano(); start != 1793404800010000000 {
+			t.Errorf("unexpected startTimeUnixNano %d", start)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("span was not exported")

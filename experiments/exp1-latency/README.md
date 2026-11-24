@@ -1,17 +1,28 @@
-# Experiment 1: in-function overhead and end-to-end latency (RQ1)
+# Experiment 1: in-function overhead and HTTP response latency (RQ1)
 
-**Compare:** `none`, `otel-sync`, `otel-batch` (see [decision 0002](../../docs/decisions/0002-tracing-modes.md)) and `uds`.
+Plan: [E1](../../docs/plan.md#e1-in-function-overhead-and-http-response-latency-rq1). KPIs: K1, K3, K4.
 
-**Workload:** constant-rate POST requests to `order-api`, 10–50 req/s, for 5 minutes.
+**Modes:** `none`, `otel-sync`, `otel-batch` and `uds`.
+
+**Workload:** constant-rate `POST /orders` to `order-api`, 10–50 req/s, for 5 minutes. Discard a warm-up period, and repeat each mode several times so that the variation between runs can be reported.
 
 ```bash
 RATE=50 k6 run experiments/exp1-latency/load.js
 ```
 
-**Measure:** function duration from internal timers, and end-to-end p50, p90 and p95 from k6.
+**Measure:**
 
-**Still to decide:**
+| Metric | Source | Used for |
+|---|---|---|
+| UDS send time | Tracing client (CL7) | K1 |
+| Execution duration of `order-api` and `order-writer` | Internal timers in the functions (PL6) | K1, K4 |
+| HTTP response latency at p50, p90 and p95 | k6 | K3 |
+| Throughput and error rate | k6 | Shows the gains don't come at the cost of request processing |
 
-- How the function reports its internal timer
-- Warm-up period, and whether to set `min-scale`
-- Number of repetitions per configuration
+**Calculate:**
+
+- **K1:** in-function tracing overhead of `uds` per request, across all spans and including JSON encoding. The target is under 3 ms.
+- **K3:** the reduction in `order-api` response latency of `uds` compared with `otel-sync`, valid only if `none` responds in under 50 ms. The target is at least 10 %. Against `otel-batch`, the target is comparable latency.
+- **K4:** overhead is a mode's execution duration minus that of `none`. The target is that `uds` removes at least 50 % of `otel-sync`'s overhead.
+
+**Still to decide:** the warm-up length, the number of repetitions, and whether to set `min-scale`. See the [experiments README](../README.md#still-to-decide).

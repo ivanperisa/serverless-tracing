@@ -1,13 +1,18 @@
 // Command sidecar reads spans from a Unix datagram socket and exports them.
 //
+// Requirements: docs/plan.md, section 4.3 (SC1–SC8). Status: docs/plan-status.md.
+//
 // Walking-skeleton version: every span is exported as soon as it arrives.
 //
-// TODO(sidecar owner):
-//   - bounded in-memory buffer and batched export
-//   - flush on SIGTERM without losing spans the function is still sending
-//     (see docs/open-questions.md, question 2)
-//   - retry on export failure
-//   - /metrics endpoint with received, exported and dropped span counters
+// TODO(SC1): read spans into a bounded in-memory buffer.
+// TODO(SC3): export a batch every N spans or T seconds, whichever comes first.
+// TODO(SC4): retry a failed export a few times before dropping it.
+// TODO(SC5): on SIGTERM, keep reading until the socket has been quiet for a
+// short time, then flush the buffer and exit (risk R1).
+// TODO(SC6): count received, exported and dropped spans, through metrics or
+// shutdown logs.
+// TODO(SC8): read batch size, flush interval, buffer capacity and retry policy
+// from environment variables.
 package main
 
 import (
@@ -18,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/ivanperisa/serverless-tracing/sidecar/internal/otlp"
 	"github.com/ivanperisa/serverless-tracing/sidecar/internal/span"
@@ -34,11 +40,22 @@ func main() {
 	defer stop()
 
 	socketPath := getenv("SLTRACE_SOCKET_PATH", defaultSocketPath)
-	exporter := otlp.NewExporter(getenv("SLTRACE_OTLP_ENDPOINT", defaultEndpoint))
+	exporter, err := otlp.NewExporter(ctx, getenv("SLTRACE_OTLP_ENDPOINT", defaultEndpoint))
+	if err != nil {
+		slog.Error("sidecar failed", "error", err)
+		os.Exit(1)
+	}
 
 	slog.Info("sidecar starting", "socket", socketPath)
-	if err := run(ctx, socketPath, exporter); err != nil {
-		slog.Error("sidecar failed", "error", err)
+	runErr := run(ctx, socketPath, exporter)
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := exporter.Shutdown(shutdownCtx); err != nil {
+		slog.Warn("exporter shutdown failed", "error", err)
+	}
+	if runErr != nil {
+		slog.Error("sidecar failed", "error", runErr)
 		os.Exit(1)
 	}
 	slog.Info("sidecar stopped")

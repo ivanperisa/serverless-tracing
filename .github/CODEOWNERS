@@ -1,10 +1,12 @@
-# Fill in GitHub usernames once workstreams are assigned (see README.md).
-# Lines stay commented out until then, because GitHub rejects unknown owners.
-#
-# /client/        @tracing-client-owner
-# /contract/      @tracing-client-owner @sidecar-owner
-# /docs/span-contract.md @tracing-client-owner @sidecar-owner
-# /sidecar/       @sidecar-owner
-# /functions/     @pipeline-owner
-# /deploy/        @platform-owner
-# /experiments/   @experiments-owner
+# Owners from the work plan (docs/plan.md, section 12). The owner reviews changes to their area.
+/client/                @ivanperisa
+/sidecar/               @bookwormowl
+/functions/             @ilikejuraj
+/deploy/                @jonnyCap
+/scripts/               @jonnyCap
+/Makefile               @jonnyCap
+/experiments/           @salaruioana
+
+# The span contract needs both the client and the sidecar owner (PF1).
+/contract/              @ivanperisa @bookwormowl
+/docs/span-contract.md  @ivanperisa @bookwormowl

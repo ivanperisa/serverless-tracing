@@ -1,4 +1,5 @@
-# Our design: the function writes to a socket shared with the helper sidecar.
+# Our design (plan M-uds, PF3): the function writes to a socket shared with the
+# helper sidecar. Settings shared by every mode belong in ../../base.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -37,5 +38,7 @@ patches:
       - op: add
         path: /spec/template/spec/volumes
         value:
+          # In memory, so writing a span never touches the disk (plan PF3).
           - name: sltrace-socket
-            emptyDir: {}
+            emptyDir:
+              medium: Memory

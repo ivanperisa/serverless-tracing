@@ -4,6 +4,8 @@ Functions on Knative usually wait for trace data to be sent over the network bef
 
 We compare this with standard OpenTelemetry export on latency, trace completeness during scale-to-zero, and resource cost.
 
+The [technical plan](docs/plan.md) is the specification for everything in this repo. [plan-status.md](docs/plan-status.md) shows what is built so far.
+
 **Status:** this is a working base layer. A span travels from a function through the sidecar to Jaeger, and Kafka delivers messages to `order-writer`, but most of the real logic isn't built yet. See [Workstreams](#workstreams).
 
 ## Quick start
@@ -90,26 +92,33 @@ Every experiment runs the same function code. Choose the mode at deploy time, fo
 | Mode | Behaviour | Status |
 |---|---|---|
 | `none` | No tracing, the baseline | Works |
-| `otel-sync` | OpenTelemetry, blocks the request | Not built: exits at startup |
-| `otel-batch` | OpenTelemetry, exports in the background | Not built: exits at startup |
+| `otel-sync` | OpenTelemetry `SimpleSpanProcessor`, blocks the request | Not built: exits at startup |
+| `otel-batch` | OpenTelemetry `BatchSpanProcessor`, exports from a background thread | Not built: exits at startup |
 | `uds` | Socket and sidecar, our design | Works, with a stub sidecar |
+
+The plan describes the modes in [section 6](docs/plan.md#6-tracing-modes-m).
 
 ## Workstreams
 
-Each workstream has an issue with a map of its part of the system, a first task, and a finish line. The [interactive map](https://ivanperisa.github.io/serverless-tracing-map/) shows how they all connect.
+Each workstream has an issue with a map of its part of the system, a first task, and a finish line. The [interactive map](https://ivanperisa.github.io/serverless-tracing-map/) shows how they all connect. Tasks and dates come from the [work plan](docs/plan.md#12-work-plan-ws).
 
-| Workstream | Directory | Issue |
-|---|---|---|
-| Sidecar | `sidecar/` | [#1](https://github.com/ivanperisa/serverless-tracing/issues/1) |
-| Pipeline | `functions/`, `deploy/functions/eventing/` | [#2](https://github.com/ivanperisa/serverless-tracing/issues/2) |
-| Client | `client/` | [#3](https://github.com/ivanperisa/serverless-tracing/issues/3) |
-| Platform | `deploy/` | [#4](https://github.com/ivanperisa/serverless-tracing/issues/4) |
-| Experiments | `experiments/` | [#5](https://github.com/ivanperisa/serverless-tracing/issues/5) |
+| Workstream | Plan IDs | Directory | Owner | Dates | Issue |
+|---|---|---|---|---|---|
+| Sidecar | SC | `sidecar/` | Danil Gorlatov | 25 Nov – 17 Dec | [#1](https://github.com/ivanperisa/serverless-tracing/issues/1) |
+| Pipeline | PL, CTX | `functions/`, `deploy/functions/eventing/` | Juraj Povinec | 25 Nov – 17 Dec | [#2](https://github.com/ivanperisa/serverless-tracing/issues/2) |
+| Client | CL, M | `client/` | Ivan Perisa | 25 Nov – 17 Dec | [#3](https://github.com/ivanperisa/serverless-tracing/issues/3) |
+| Platform | PF | `deploy/` | Jonathan Maier | 25 Nov – 17 Dec | [#4](https://github.com/ivanperisa/serverless-tracing/issues/4) |
+| Experiments | E, K | `experiments/` | Ioana Salaru | 18 Dec – 3 Jan | [#5](https://github.com/ivanperisa/serverless-tracing/issues/5) |
 
-Before you start, read the [open questions](docs/open-questions.md), because some of them affect the validity of our results.
+The integration milestone is 22 December. Final runs are 4–10 January, and the analysis and report 11–19 January.
+
+Before you start, read the [risks](docs/risks.md), because some of them affect the validity of our results.
 
 ## Documentation
 
+- [Technical plan](docs/plan.md): the specification, with an ID for every requirement, KPI, experiment and risk
+- [Plan status](docs/plan-status.md): what is built for each ID
+- [Risks](docs/risks.md): what we have learned about each risk
 - [Architecture](docs/architecture.md)
 - [Span contract](docs/span-contract.md): the format shared by the client and sidecar. Changing it needs approval from both owners.
 - [Decisions](docs/decisions/README.md)
@@ -119,4 +128,6 @@ Before you start, read the [open questions](docs/open-questions.md), because som
 
 - Branch from `main` and open a PR. CI must pass and one person must review.
 - Run `make test lint` before pushing.
-- Record decisions that affect other workstreams in `docs/decisions/`.
+- Refer to plan IDs in TODOs, commits and PRs, for example `TODO(SC3)`, and update [plan-status.md](docs/plan-status.md) when you move one forward.
+- Record decisions that affect other workstreams in `docs/decisions/`. A change that departs from the plan needs one, and needs the team's agreement.
+- Coding agents read [AGENTS.md](AGENTS.md). `CLAUDE.md` imports it.
