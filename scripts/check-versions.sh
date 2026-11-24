@@ -16,6 +16,7 @@ expect() {
 }
 
 expect functions/Dockerfile "FROM python:$PYTHON_VERSION-slim"
+expect deploy/tests/shutdown/Dockerfile "FROM python:$PYTHON_VERSION-slim"
 expect .github/workflows/ci.yml "python-version: \"$PYTHON_VERSION\""
 expect sidecar/go.mod "go $GO_VERSION"
 expect sidecar/Dockerfile "FROM golang:$GO_VERSION-alpine"

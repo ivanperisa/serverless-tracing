@@ -4,20 +4,38 @@ The plan lists each risk with its impact, likelihood and mitigation, in [section
 
 | Risk | Status | Owner |
 |---|---|---|
-| [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Partly tested | Platform, Sidecar |
+| [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Answered, needs SC5 | Platform, Sidecar |
 | [R2: sidecar overhead](#r2-sidecar-overhead-under-load) | Open | Sidecar, Client |
 | [R3: baseline exporters](#r3-baseline-exporters-lose-less-than-expected) | Open | Client, Experiments |
 | [R4: Kafka hiding overhead](#r4-kafka-hides-the-tracing-overhead) | Open | Pipeline |
 | [R5: measurement noise](#r5-measurement-noise) | Open | Experiments |
-| [R6: autoscaler defaults](#r6-autoscaler-defaults-hide-the-replica-effect) | Mitigated, provisional | Platform |
+| [R6: autoscaler defaults](#r6-autoscaler-defaults-hide-the-replica-effect) | Mitigated, provisional, see cold-start finding | Platform, Experiments |
 | [R7: late spans](#r7-late-spans-counted-as-lost) | Open | Experiments |
 | [R8: dependent workstreams](#r8-dependent-workstreams) | Tracking | All |
 
 ## R1: container start and shutdown order
 
-**Finding:** on Knative 1.24, pod specs show a `preStop` hook on both the function and the sidecar that waits for the queue-proxy to drain. The termination grace period was 300 s. So in-flight requests should finish before either container gets SIGTERM, but nothing orders the two containers after that.
+**Test:** `make shutdown-test` runs a probe in place of the function and sidecar ([deploy/tests/shutdown/](../deploy/tests/shutdown/README.md)). It was run on 24 November 2026 on Linux (kind, Knative 1.24), in both scenarios: deleting the pod with a 15 s request in flight, and a real scale-to-zero.
 
-**Next:** test with an in-flight request during scale-down. If the function can still write spans after SIGTERM, the sidecar must keep reading until the socket has been quiet for a while (SC5), not flush once and exit. Spans written before the sidecar listens are lost by design (decision 0001), and the client counts them (CL5).
+**Findings:**
+
+| | In-flight request, pod deleted | Scale-to-zero after one request |
+|---|---|---|
+| preStop hook | `GET /wait-for-drain` on port 8022, on both the function and the sidecar | Same |
+| Grace period | 300 s | 300 s |
+| SIGTERM to the function and to the sidecar | Both at +30.2 s, in the same millisecond | Both at +122.3 s, in the same millisecond |
+| In-flight request | Finished at +13 s, **before** SIGTERM, with HTTP 200 | No request in flight |
+| Spans sent after SIGTERM | 200 of 200 received, because the receiver kept reading | 200 of 200 received |
+| Spans lost at start-up | 3: the function started 215 ms before the receiver was listening | 2 |
+
+Times are relative to the trigger: the pod deletion, or the end of the last request.
+
+**What this means:**
+
+- The queue-proxy drains in-flight requests before either container gets SIGTERM. After the trigger, every container waits about 30 s in its preStop hook, so spans recorded inside a request are normally written before SIGTERM.
+- The function and the sidecar get SIGTERM **at the same moment**, not one after the other. Anything the function writes after SIGTERM, such as a final flush, is received only if the sidecar keeps reading. So SC5 has to keep reading until the socket has been quiet for a while, not flush once and exit. The datagram socket stays usable as long as the sidecar holds it open.
+- **At start-up, a few spans are lost** when the function starts before the sidecar listens. That happened in both runs: 2–3 spans at 10 spans/s, so with real traffic it would be the first request or two of each new pod. The client counts them (CL5). For E2, start counting after pods are ready, or make the function wait for the socket before reporting ready (Client and Sidecar workstreams).
+- **For R3:** in-function exporters also get the 30 s drain before SIGTERM, which is plenty for `BatchSpanProcessor`'s default 5 s delay. After a normal scale-down, `otel-batch` will likely lose nothing, so E2's case with spans still pending matters.
 
 ## R2: sidecar overhead under load
 
@@ -41,7 +59,13 @@ The plan lists each risk with its impact, likelihood and mitigation, in [section
 
 **Done so far:** a provisional per-pod target of 1 is set in `deploy/functions/base/` for every mode ([decision 0003](decisions/0003-autoscaling-target.md)), and E3 uses an open arrival-rate load.
 
-**Next:** at integration, measure each mode's request duration on the cluster and check that the target makes the replica effect visible.
+**Finding (24 November, `uds` mode, 30 req/s from zero):** the cold start made requests pile up, which put Knative into panic mode, and `order-api` jumped to 28 pods. p99 latency was 27.6 s and the maximum 28.3 s, while the median was 4.3 ms. Once the stable window passed, it went back to 1 pod, with an observed concurrency of about 0.12 per pod. With a target of 1, every run that starts from zero begins with a burst of pods that has nothing to do with tracing.
+
+**Next:**
+
+- E1 and E3 must start from warm pods, or discard the scale-up period. `min-scale` or a warm-up phase in k6 would do it, with the same setting for every mode (R5).
+- Consider capping the burst with `autoscaling.knative.dev/max-scale`, or a higher panic threshold. On a laptop, 28 pods also costs memory.
+- At integration, measure each mode's request duration on the cluster and check that the target makes the replica effect visible.
 
 ## R7: late spans counted as lost
 

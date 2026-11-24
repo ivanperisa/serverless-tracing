@@ -14,8 +14,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e 'client[dev]'
-      - run: ruff check client functions scripts
-      - run: ruff format --check client functions scripts
+      - run: ruff check client functions scripts deploy/tests
+      - run: ruff format --check client functions scripts deploy/tests
       - run: pytest
         working-directory: client
 
@@ -45,6 +45,8 @@ jobs:
           for mode in none otel-sync otel-batch uds; do
             kubectl kustomize "deploy/functions/overlays/$mode" > /dev/null
           done
+      - name: Render the monitoring setup
+        run: kubectl kustomize deploy/platform/monitoring > /dev/null
 
   # Follows the README's Windows setup, apart from Docker and the cluster.
   windows-wsl:
@@ -67,3 +69,4 @@ jobs:
       - run: docker build -f functions/Dockerfile --build-arg FUNCTION=order-api .
       - run: docker build -f functions/Dockerfile --build-arg FUNCTION=order-writer .
       - run: docker build sidecar
+      - run: docker build deploy/tests/shutdown

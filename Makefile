@@ -49,6 +49,10 @@ deploy-eventing: ## Connect Kafka to order-writer (needs up-full)
 smoke: ## Check that spans from both functions reach Jaeger (needs MODE=uds)
 	python3 scripts/smoke.py
 
+.PHONY: shutdown-test
+shutdown-test: ## Test the container shutdown order for risk R1 (SCENARIO=in-flight|scale-to-zero)
+	SCENARIO=$(or $(SCENARIO),in-flight) deploy/tests/shutdown/run.sh
+
 $(VENV)/.installed: client/pyproject.toml
 	python3 -m venv $(VENV)
 	$(VENV)/bin/pip install --quiet -e 'client[dev]'
@@ -67,11 +71,12 @@ test-sidecar:
 
 .PHONY: lint
 lint: $(VENV)/.installed ## Run the formatters and linters in check mode
-	$(VENV)/bin/ruff check client functions scripts
-	$(VENV)/bin/ruff format --check client functions scripts
+	$(VENV)/bin/ruff check client functions scripts deploy/tests
+	$(VENV)/bin/ruff format --check client functions scripts deploy/tests
 	cd sidecar && test -z "$$(gofmt -l .)" && go vet ./...
 	scripts/check-versions.sh
 	kubectl kustomize deploy/functions/overlays/none > /dev/null
 	kubectl kustomize deploy/functions/overlays/otel-sync > /dev/null
 	kubectl kustomize deploy/functions/overlays/otel-batch > /dev/null
 	kubectl kustomize deploy/functions/overlays/uds > /dev/null
+	kubectl kustomize deploy/platform/monitoring > /dev/null
