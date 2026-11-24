@@ -28,6 +28,6 @@ The Grafana dashboard **Serverless tracing** shows all of these. The Knative met
 
 - **K5:** sidecar RSS under load, with a target of less than 40 MB, and its CPU use.
 - **K6:** compare concurrency, replicas, and total cluster CPU and memory across modes. Report the sidecar's share of pod memory separately (R2).
-- **K7:** integrate the active memory of all running function pods (function plus sidecar) over the measurement window in GB·s, divide by completed requests, and multiply by 100,000. `none` is the lower bound.
+- **K7:** integrate the active memory of all running function pods (function plus sidecar) over the measurement window in GB·s, divide by completed requests, and multiply by 100,000. `none` is the lower bound. The plan leaves out the queue-proxy, but every replica `uds` avoids also saves one, so without it `uds` looks slightly worse than it is. Report the queue-proxy's share next to K7. The dashboard shows it as a separate line.
 
 **Evaluate:** whether synchronous tracing increases execution time, concurrency and replicas, and whether the latency gains of `uds` justify the sidecar's cost.

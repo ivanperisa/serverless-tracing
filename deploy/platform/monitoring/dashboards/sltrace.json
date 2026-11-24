@@ -421,7 +421,7 @@
     {
       "type": "timeseries",
       "title": "Active memory of all function pods",
-      "description": "Working-set memory of the function and sidecar containers in all running pods. K7 integrates this over the measurement window and divides it by completed requests.",
+      "description": "Working-set memory of the function and sidecar containers in all running pods. K7 integrates this over the measurement window and divides it by completed requests. The queue-proxy is shown separately: K7 leaves it out, as the plan defines it, but every avoided replica also saves one.",
       "id": 11,
       "datasource": {
         "type": "prometheus",
@@ -475,6 +475,15 @@
           "expr": "sum(container_memory_working_set_bytes{namespace=\"functions\", container=\"sidecar\"})",
           "legendFormat": "sidecar only",
           "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(container_memory_working_set_bytes{namespace=\"functions\", container=\"queue-proxy\"})",
+          "legendFormat": "queue-proxy (not part of K7)",
+          "refId": "C"
         }
       ]
     },

@@ -117,7 +117,7 @@ Each workstream has an issue with a map of its part of the system, a first task,
 | Sidecar | SC | `sidecar/` | Danil Gorlatov | 25 Nov – 17 Dec | [#1](https://github.com/ivanperisa/serverless-tracing/issues/1) |
 | Pipeline | PL, CTX | `functions/`, `deploy/functions/eventing/` | Juraj Povinec | 25 Nov – 17 Dec | [#2](https://github.com/ivanperisa/serverless-tracing/issues/2) |
 | Client | CL, M | `client/` | Ivan Perisa | 25 Nov – 17 Dec | [#3](https://github.com/ivanperisa/serverless-tracing/issues/3) |
-| Platform | PF | `deploy/` | Jonathan Maier | 25 Nov – 17 Dec | [#4](https://github.com/ivanperisa/serverless-tracing/issues/4) |
+| Platform | PF | `deploy/`, `scripts/`, `Makefile` | Jonathan Maier | 25 Nov – 17 Dec | [#4](https://github.com/ivanperisa/serverless-tracing/issues/4) |
 | Experiments | E, K | `experiments/` | Ioana Salaru | 18 Dec – 3 Jan | [#5](https://github.com/ivanperisa/serverless-tracing/issues/5) |
 
 The integration milestone is 22 December. Final runs are 4–10 January, and the analysis and report 11–19 January.

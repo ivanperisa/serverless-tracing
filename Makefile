@@ -42,7 +42,7 @@ deploy: ## Deploy the functions, e.g. make deploy MODE=none (none|otel-sync|otel
 	kubectl wait ksvc --all -n functions --for=condition=Ready --timeout=180s
 
 .PHONY: deploy-eventing
-deploy-eventing: ## Connect Kafka to order-writer (needs up-full)
+deploy-eventing: ## Connect Kafka to order-writer (needs up-kafka or up-full)
 	kubectl apply -f deploy/functions/eventing/kafka-source.yaml
 
 .PHONY: smoke
