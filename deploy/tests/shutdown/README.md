@@ -25,4 +25,13 @@ Each run writes the container logs, the pod spec and a `summary.txt` to `results
 
 Copy the findings into R1 in `docs/risks.md`.
 
+## Start-up test
+
+```bash
+make startup-test                     # Cold starts as the functions start today
+make startup-test WAIT_FOR_SOCKET=5   # The function opens its port only once the socket exists
+```
+
+Each run scales the probe to zero, sends one request, and reports how long it took and whether it reached the function before or after the sidecar was listening. A request that arrives before then would lose its spans. Decision 0004 is based on this test.
+
 Times compare directly because the containers share the node's clock. The trigger time comes from the host, which shares that clock on Linux. On Docker Desktop it may be off by a few milliseconds.

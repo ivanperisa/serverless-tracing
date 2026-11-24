@@ -53,6 +53,10 @@ smoke: ## Check that spans from both functions reach Jaeger (needs MODE=uds)
 shutdown-test: ## Test the container shutdown order for risk R1 (SCENARIO=in-flight|scale-to-zero)
 	SCENARIO=$(or $(SCENARIO),in-flight) deploy/tests/shutdown/run.sh
 
+.PHONY: startup-test
+startup-test: ## Test whether cold-start requests arrive before the sidecar listens (WAIT_FOR_SOCKET=5 to compare)
+	WAIT_FOR_SOCKET=$(or $(WAIT_FOR_SOCKET),0) RUNS=$(or $(RUNS),3) deploy/tests/shutdown/startup.sh
+
 $(VENV)/.installed: client/pyproject.toml
 	python3 -m venv $(VENV)
 	$(VENV)/bin/pip install --quiet -e 'client[dev]'

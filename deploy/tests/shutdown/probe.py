@@ -87,6 +87,14 @@ def run_function() -> None:
         terminated.set()
 
     signal.signal(signal.SIGTERM, on_sigterm)
+    # With WAIT_FOR_SOCKET=<seconds>, the HTTP port opens only once the receiver's
+    # socket exists, so Knative can't route a request here before spans can be sent.
+    wait = float(os.environ.get("WAIT_FOR_SOCKET", "0"))
+    deadline = time.monotonic() + wait
+    while wait and not os.path.exists(SOCKET_PATH) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    if wait:
+        log("socket_wait_done", found=os.path.exists(SOCKET_PATH))
     server = ThreadingHTTPServer(("", int(os.environ.get("PORT", "8080"))), Handler)
     threading.Thread(target=send_forever, daemon=True).start()
     log("listening", interval=interval, send_after_term=after_term)
