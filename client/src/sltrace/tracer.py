@@ -3,7 +3,6 @@
 Requirements: docs/plan.md, section 4.2 (CL1-CL7) and section 6 (modes).
 Walking-skeleton version. See docs/span-contract.md for the wire format.
 
-TODO(CL2): nested spans without passing traceparent around by hand.
 TODO(CL5): report the drop counter so experiments can use it.
 TODO(CL7): benchmark the send path, including JSON encoding, against K1 (< 3 ms).
 """
@@ -17,6 +16,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from enum import StrEnum
 from typing import Any
 
@@ -51,6 +51,9 @@ class Span:
 
     def set_attribute(self, key: str, value: str | int | float | bool) -> None:
         self.attributes[key] = value
+
+
+_current_span: ContextVar[Span | None] = ContextVar("sltrace_current_span", default=None)
 
 
 class Tracer:
@@ -88,10 +91,17 @@ class Tracer:
             # The baseline must do no tracing work at all: no clock reads, IDs or JSON.
             yield Span()
             return
-        if self._otel is not None:
-            yield from self._otel.span(name, traceparent)
-            return
+        if traceparent is None and (parent := _current_span.get()) is not None:
+            traceparent = parent.traceparent
+        spans = self._otel.span if self._otel is not None else self._uds_span
+        with contextmanager(spans)(name, traceparent) as current:
+            token = _current_span.set(current)
+            try:
+                yield current
+            finally:
+                _current_span.reset(token)
 
+    def _uds_span(self, name: str, traceparent: str | None) -> Iterator[Span]:
         trace_id, parent_span_id = _parse_traceparent(traceparent)
         current = Span(trace_id or secrets.token_hex(16), secrets.token_hex(8), parent_span_id)
         start = time.time_ns()

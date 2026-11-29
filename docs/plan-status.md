@@ -16,7 +16,7 @@ Last updated: 29 November 2026.
 | ID | Status | Where | Notes |
 |---|---|---|---|
 | CL1 | Done | `client/src/sltrace/tracer.py` | Invalid or all-zero IDs start a new trace |
-| CL2 | Skeleton | `client/src/sltrace/tracer.py` | One span per function. Nested spans are not built. |
+| CL2 | Done | `client/src/sltrace/tracer.py` | A span opened inside another nests under it in every mode. An explicit `traceparent` wins. The functions add their child spans in PL1, PL3 and PL4. |
 | CL3 | Done | `client/src/sltrace/tracer.py` | Tested against `contract/examples/` |
 | CL4 | Done | `client/src/sltrace/tracer.py` | |
 | CL5 | Skeleton | `Tracer.dropped` | Counted but not reported anywhere |

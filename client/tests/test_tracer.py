@@ -63,6 +63,44 @@ def test_continues_incoming_trace(receiver, socket_path):
     assert sent["parent_span_id"] == "00f067aa0ba902b7"
 
 
+def test_child_span_nests_under_open_span(receiver, socket_path):
+    tracer = Tracer("order-writer", socket_path=socket_path)
+
+    with tracer.span("handle") as outer:
+        with tracer.span("insert"):
+            pass
+
+    child, parent = read_span(receiver), read_span(receiver)
+    assert child["trace_id"] == parent["trace_id"] == outer.trace_id
+    assert child["parent_span_id"] == outer.span_id
+
+
+def test_explicit_traceparent_overrides_open_span(receiver, socket_path):
+    tracer = Tracer("order-writer", socket_path=socket_path)
+    traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+    with tracer.span("handle"):
+        with tracer.span("store_order", traceparent=traceparent):
+            pass
+
+    child = read_span(receiver)
+    assert child["trace_id"] == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert child["parent_span_id"] == "00f067aa0ba902b7"
+
+
+def test_sibling_after_child_nests_under_outer_span(receiver, socket_path):
+    tracer = Tracer("order-writer", socket_path=socket_path)
+
+    with tracer.span("handle") as outer:
+        with tracer.span("first"):
+            pass
+        with tracer.span("second"):
+            pass
+
+    first, second = read_span(receiver), read_span(receiver)
+    assert first["parent_span_id"] == second["parent_span_id"] == outer.span_id
+
+
 @pytest.mark.parametrize(
     "traceparent",
     [
@@ -153,6 +191,20 @@ def test_otel_sync_exports_same_span_content(exported):
     assert sent.attributes["order.id"] == "42"
     assert sent.status.status_code is StatusCode.ERROR
     assert not sent.events
+
+
+def test_otel_sync_nests_child_span(exported):
+    tracer = Tracer("order-writer", mode=Mode.OTEL_SYNC)
+
+    with tracer.span("handle") as outer:
+        with tracer.span("insert") as child:
+            pass
+
+    sent_child, sent_outer = exported.get_finished_spans()
+    assert child.trace_id == outer.trace_id
+    assert child.parent_span_id == outer.span_id
+    assert format(sent_child.parent.span_id, "016x") == outer.span_id
+    assert sent_child.context.trace_id == sent_outer.context.trace_id
 
 
 def test_otel_batch_starts(exported, monkeypatch):
