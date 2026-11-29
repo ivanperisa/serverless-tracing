@@ -20,7 +20,7 @@ Last updated: 29 November 2026.
 | CL3 | Done | `client/src/sltrace/tracer.py` | Tested against `contract/examples/` |
 | CL4 | Done | `client/src/sltrace/tracer.py` | |
 | CL5 | Skeleton | `Tracer.dropped` | Counted but not reported anywhere |
-| CL6 | Skeleton | `client/src/sltrace/tracer.py` | `none` and `uds` work. `otel-sync` and `otel-batch` exit at startup. |
+| CL6 | Done | `client/src/sltrace/tracer.py`, `client/src/sltrace/_otel.py` | All four modes are implemented. The OTel modes use SDK defaults, an always-on sampler and OTLP/HTTP. `make smoke` passes in both OTel modes. |
 | CL7 | Not started | | |
 
 ## Helper sidecar (SC), WS-sidecar
@@ -61,8 +61,8 @@ Last updated: 29 November 2026.
 | ID | Status | Where | Notes |
 |---|---|---|---|
 | M-none | Done | `deploy/functions/overlays/none/` | Does no tracing work |
-| M-otel-sync | Skeleton | `deploy/functions/overlays/otel-sync/` | Overlay exists. The function exits at startup (CL6). |
-| M-otel-batch | Skeleton | `deploy/functions/overlays/otel-batch/` | Overlay exists. The function exits at startup (CL6). |
+| M-otel-sync | Done | `deploy/functions/overlays/otel-sync/` | Spans from both functions reach Jaeger (`make smoke`) |
+| M-otel-batch | Done | `deploy/functions/overlays/otel-batch/` | Spans from both functions reach Jaeger (`make smoke`) |
 | M-uds | Skeleton | `deploy/functions/overlays/uds/` | Works end to end with the sidecar skeleton |
 
 ## Platform, build and deployment (PF), WS-platform
@@ -75,7 +75,7 @@ Last updated: 29 November 2026.
 | PF4 | Not started | | Depends on SC8 |
 | PF5 | Done | `Makefile`, `deploy/cluster/up.sh`, `scripts/smoke.py` | Cluster sizes: `up`, `up-kafka`, `up-full` |
 | PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. Also checks pinned versions and the WSL setup. |
-| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is still open (CL6). |
+| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is pinned. |
 | PF8 | Not started | `experiments/README.md` | Documented, not automated |
 | PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. Span counts wait for CL5 and SC6. |
 | PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). The final choice is made at integration. |

@@ -102,8 +102,8 @@ Every experiment runs the same function code. Choose the mode at deploy time, fo
 | Mode | Behaviour | Status |
 |---|---|---|
 | `none` | No tracing, the baseline | Works |
-| `otel-sync` | OpenTelemetry `SimpleSpanProcessor`, blocks the request | Not built: exits at startup |
-| `otel-batch` | OpenTelemetry `BatchSpanProcessor`, exports from a background thread | Not built: exits at startup |
+| `otel-sync` | OpenTelemetry `SimpleSpanProcessor`, blocks the request | Works |
+| `otel-batch` | OpenTelemetry `BatchSpanProcessor`, exports from a background thread | Works |
 | `uds` | Socket and sidecar, our design | Works, with a stub sidecar |
 
 The plan describes the modes in [section 6](docs/plan.md#6-tracing-modes-m).

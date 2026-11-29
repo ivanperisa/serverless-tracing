@@ -3,7 +3,6 @@
 Requirements: docs/plan.md, section 4.2 (CL1-CL7) and section 6 (modes).
 Walking-skeleton version. See docs/span-contract.md for the wire format.
 
-TODO(CL6): implement the otel-sync and otel-batch modes (see from_env).
 TODO(CL2): nested spans without passing traceparent around by hand.
 TODO(CL5): report the drop counter so experiments can use it.
 TODO(CL7): benchmark the send path, including JSON encoding, against K1 (< 3 ms).
@@ -61,8 +60,6 @@ class Tracer:
         mode: Mode = Mode.UDS,
         socket_path: str = DEFAULT_SOCKET_PATH,
     ) -> None:
-        if mode not in (Mode.NONE, Mode.UDS):
-            raise NotImplementedError(f"tracing mode {mode.value!r} is not implemented yet")
         self.service = service
         self.mode = mode
         self.socket_path = socket_path
@@ -72,6 +69,11 @@ class Tracer:
         if mode is Mode.UDS:
             self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             self._sock.setblocking(False)
+        self._otel = None
+        if mode in (Mode.OTEL_SYNC, Mode.OTEL_BATCH):
+            from sltrace._otel import OtelTracer
+
+            self._otel = OtelTracer(service, batch=mode is Mode.OTEL_BATCH)
 
     @property
     def dropped(self) -> int:
@@ -85,6 +87,9 @@ class Tracer:
         if self.mode is Mode.NONE:
             # The baseline must do no tracing work at all: no clock reads, IDs or JSON.
             yield Span()
+            return
+        if self._otel is not None:
+            yield from self._otel.span(name, traceparent)
             return
 
         trace_id, parent_span_id = _parse_traceparent(traceparent)

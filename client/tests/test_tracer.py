@@ -6,8 +6,10 @@ import time
 from pathlib import Path
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 
-from sltrace import Mode, Tracer, from_env
+from sltrace import Mode, Tracer, _otel, from_env
 
 CONTRACT = Path(__file__).parents[2] / "contract" / "examples" / "valid"
 
@@ -120,9 +122,41 @@ def test_none_mode_does_no_tracing_work(receiver, socket_path):
         receiver.recv(65536)
 
 
-@pytest.mark.parametrize("mode", ["otel-sync", "otel-batch"])
-def test_unimplemented_modes_fail_at_startup(monkeypatch, mode):
-    monkeypatch.setenv("SLTRACE_MODE", mode)
+def test_unknown_mode_fails_at_startup(monkeypatch):
+    monkeypatch.setenv("SLTRACE_MODE", "otel")
 
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(ValueError):
         from_env("order-api")
+
+
+@pytest.fixture
+def exported(monkeypatch):
+    exporter = InMemorySpanExporter()
+    monkeypatch.setattr(_otel, "OTLPSpanExporter", lambda: exporter)
+    return exporter
+
+
+def test_otel_sync_exports_same_span_content(exported):
+    tracer = Tracer("order-writer", mode=Mode.OTEL_SYNC)
+    traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+    with pytest.raises(ValueError):
+        with tracer.span("store_order", traceparent=traceparent) as span:
+            span.set_attribute("order.id", "42")
+            raise ValueError("boom")
+
+    [sent] = exported.get_finished_spans()
+    assert span.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert format(sent.context.span_id, "016x") == span.span_id
+    assert span.parent_span_id == "00f067aa0ba902b7"
+    assert sent.resource.attributes["service.name"] == "order-writer"
+    assert sent.attributes["order.id"] == "42"
+    assert sent.status.status_code is StatusCode.ERROR
+    assert not sent.events
+
+
+def test_otel_batch_starts(exported, monkeypatch):
+    monkeypatch.setenv("SLTRACE_MODE", "otel-batch")
+
+    with from_env("order-api").span("x") as span:
+        assert len(span.trace_id) == 32
