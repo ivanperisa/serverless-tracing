@@ -4,7 +4,7 @@ The plan lists each risk with its impact, likelihood and mitigation, in [section
 
 | Risk | Status | Owner |
 |---|---|---|
-| [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Answered, needs SC5 and decision 0004 | Platform, Sidecar, Client |
+| [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Answered, needs SC5. Start-up loss re-tested at integration | Platform, Sidecar, Client |
 | [R2: sidecar overhead](#r2-sidecar-overhead-under-load) | Open | Sidecar, Client |
 | [R3: baseline exporters](#r3-baseline-exporters-lose-less-than-expected) | Open | Client, Experiments |
 | [R4: Kafka hiding overhead](#r4-kafka-hides-the-tracing-overhead) | Open | Pipeline |
@@ -34,8 +34,8 @@ Times are relative to the trigger: the pod deletion, or the end of the last requ
 
 - The queue-proxy drains in-flight requests before either container gets SIGTERM. After the trigger, every container waits about 30 s in its preStop hook, so spans recorded inside a request are normally written before SIGTERM.
 - The function and the sidecar get SIGTERM **at the same moment**, not one after the other. Anything the function writes after SIGTERM, such as a final flush, is received only if the sidecar keeps reading. So SC5 has to keep reading until the socket has been quiet for a while, not flush once and exit. The datagram socket stays usable as long as the sidecar holds it open.
-- **At start-up, spans are lost** when the function starts before the sidecar listens. In the shutdown test that was 2–3 spans per pod. The start-up test (`make startup-test`) shows that on a cold start, the **first request** reaches the function 59–108 ms before the sidecar is listening, so its spans are lost after every scale-from-zero.
-- **Fixes tried:** native sidecars are rejected by Knative 1.24, and a readiness probe on the sidecar doesn't delay cold-start routing. Making the function wait for the socket before it opens its port does fix it, at no measurable cold-start cost. That is proposed in [decision 0004](decisions/0004-wait-for-sidecar-socket.md).
+- **At start-up, spans are lost** when the function starts before the sidecar listens. In the shutdown test that was 2–3 spans per pod. The start-up test (`make startup-test`) shows that on a cold start, the **first request** reaches the function 59–108 ms before the sidecar is listening, so its spans are lost after every scale-from-zero. **Caveat:** the probe stands in for both containers. The real function imports FastAPI and starts slower, and the Go sidecar starts faster, so the race may not happen with the real containers. Re-test at integration on 22 December.
+- **Fixes tried:** native sidecars are rejected by Knative 1.24, and a readiness probe on the sidecar doesn't delay cold-start routing. Making the function wait for the socket before it opens its port does fix it, at no measurable cold-start cost. That is proposed in [decision 0004](decisions/0004-wait-for-sidecar-socket.md), which is on hold until the re-test.
 - **For R3:** in-function exporters also get the 30 s drain before SIGTERM, which is plenty for `BatchSpanProcessor`'s default 5 s delay. After a normal scale-down, `otel-batch` will likely lose nothing, so E2's case with spans still pending matters.
 
 ## R2: sidecar overhead under load

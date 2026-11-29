@@ -1,6 +1,6 @@
 # 0004: The function waits for the sidecar's socket before serving
 
-Status: Proposed. Needs agreement from the Client and Sidecar workstreams.
+Status: Proposed, on hold. The start-up test used a Python stand-in for both the function and the sidecar. The real function starts slower and the Go sidecar faster, so the race may not happen with them. Re-test with the real function and Go sidecar at integration on 22 December, then decide with the Client and Sidecar workstreams.
 
 ## Context
 

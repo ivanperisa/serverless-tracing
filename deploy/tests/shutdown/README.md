@@ -34,4 +34,6 @@ make startup-test WAIT_FOR_SOCKET=5   # The function opens its port only once th
 
 Each run scales the probe to zero, sends one request, and reports how long it took and whether it reached the function before or after the sidecar was listening. A request that arrives before then would lose its spans. Decision 0004 is based on this test.
 
+The probe stands in for both containers, so the result may not hold for the real function and Go sidecar. This test can't run with them: it compares log lines, and the real function must not log per request. The re-test at integration needs a different check, for example a cold-start request with a known trace ID, followed by a Jaeger query for that trace.
+
 Times compare directly because the containers share the node's clock. The trigger time comes from the host, which shares that clock on Linux. On Docker Desktop it may be off by a few milliseconds.
