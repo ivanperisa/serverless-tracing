@@ -22,7 +22,7 @@ RATES=5,10,20 STEP_DURATION=1m k6 run experiments/exp3-resources/stepped.js
 | Desired and allocated replicas | `kn_revision_pods_desired` and `kn_revision_pods_count`, same labels | K6 |
 | Active memory of all function pods | `sum(container_memory_working_set_bytes{namespace="functions", container=~"function\|sidecar"})` | K7 |
 
-The Grafana dashboard **Serverless tracing** shows all of these. The Knative metric names follow the OpenTelemetry-to-Prometheus mapping and still need checking on a running cluster.
+The Grafana dashboard **Serverless tracing** shows all of these. The Knative metric names are the ones Knative 1.24 defines (`kn.revision.concurrency.stable`, `kn.revision.pods.desired` and `kn.revision.pods.count`), with dots replaced by underscores.
 
 **Calculate:**
 

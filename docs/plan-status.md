@@ -77,7 +77,7 @@ Last updated: 29 November 2026.
 | PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. Also checks pinned versions and the WSL setup. |
 | PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is still open (CL6). |
 | PF8 | Not started | `experiments/README.md` | Documented, not automated |
-| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Checked on a cluster: Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" work. Span counts wait for CL5 and SC6. |
+| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. Span counts wait for CL5 and SC6. |
 | PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). The final choice is made at integration. |
 
 ## KPIs (K) and experiments (E), WS-experiments
