@@ -8,7 +8,7 @@ This repository holds out-of-band tracing for Knative. A Python function writes 
 
 1. **Before you change code,** read the plan sections for the IDs your task touches, and check their rows in [docs/plan-status.md](docs/plan-status.md).
 2. **Implement what the plan says.** If a task or request would contradict the plan, stop and say which ID it contradicts. Don't work around it silently.
-3. **Propose better approaches.** The plan was written before the code, so parts of it may not fit reality or may have a better solution. When you find one, say so, and back it up with evidence, such as a test on the cluster or a measurement. Don't just stick to the plan.
+3. **Propose better approaches.** The plan was written before the code, so parts of it may not fit reality or may have a better solution. When you find one, back it up with evidence, such as a test on the cluster or a measurement, and propose it as a decision record with the status Proposed. Keep following the plan until the team accepts it.
 4. **The plan changes only by team decision.** That needs a record in [docs/decisions/](docs/decisions/README.md) and an update to `docs/plan.md` in the same pull request. Don't edit the plan to match the code.
 5. **Keep the status current.** When a change moves an ID forward, update its row in `docs/plan-status.md` in the same change. When you learn something about a risk, add it to [docs/risks.md](docs/risks.md).
 6. **Refer to IDs** in TODO comments (`TODO(SC3): ...`), commit messages and pull request descriptions.

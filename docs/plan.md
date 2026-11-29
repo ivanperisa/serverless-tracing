@@ -180,7 +180,7 @@ All of these are open source and run on a self-hosted cluster, so the project ne
 
 | Part | Technology | Version |
 |---|---|---|
-| Cluster | Kubernetes, run locally with kind | – |
+| Cluster | Kubernetes, run locally with kind | kind 0.33.0, Kubernetes 1.37.0 |
 | Serverless platform | Knative Serving, Kourier ingress | 1.24.0 |
 | Event routing | Knative Eventing, KafkaSource | 1.24.0 |
 | Message queue | Apache Kafka via Strimzi (KRaft, single node) | Strimzi 1.3.0 |
@@ -189,7 +189,7 @@ All of these are open source and run on a self-hosted cluster, so the project ne
 | Helper sidecar | Go, OpenTelemetry Go SDK | Go 1.27 |
 | Trace format and backend | OTLP, Jaeger | Jaeger 2.22.0 |
 | Baseline tracing | OpenTelemetry Python SDK | – |
-| Load testing | k6 | – |
+| Load testing | k6 | 2.3.0 |
 | Resource metrics | Prometheus, Grafana (kube-prometheus-stack) | 92.16.1 |
 | Build and deployment | Docker, Kustomize, Make, GitHub Actions | Host / CI |
 
@@ -220,7 +220,7 @@ Why each one was chosen:
 | PF7 | Pinned cluster and runtime versions (section 7) are kept in one configuration file. The remaining tool versions are locked before the final runs. |
 | PF8 | Every final experiment run records the commit, machine, memory limit and date. |
 | PF9 | Prometheus and Grafana track CPU and memory per container, Knative request concurrency and replica counts over the whole run. The client's and sidecar's span counts (CL5, SC6) are also recorded, through metrics or shutdown logs. |
-| PF10 | Knative is configured with a lower per-pod concurrency target, so that scaling is observable at laptop request rates (R6). Knative and autoscaling settings are identical for every mode (R5). |
+| PF10 | Knative is configured with a lower per-pod concurrency target, so that scaling is observable at laptop request rates (R6). Knative and autoscaling settings are identical for every mode (R5). The provisional target is 1, with a target burst capacity of 0, and is re-checked at integration ([decision 0003](decisions/0003-autoscaling-target.md)). |
 
 ## 9. KPIs (K)
 
