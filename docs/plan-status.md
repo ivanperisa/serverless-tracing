@@ -33,7 +33,7 @@ Last updated: 29 November 2026.
 | SC4 | Not started | `sidecar/internal/otlp/` | Retries are switched off until the policy is chosen |
 | SC5 | Not started | | Exits on SIGTERM without flushing |
 | SC6 | Not started | | |
-| SC7 | Skeleton | `sidecar/Dockerfile`, `deploy/functions/overlays/uds/` | Static binary on distroless, 64 MiB limit. RSS is not measured yet. |
+| SC7 | Skeleton | `sidecar/Dockerfile`, `deploy/functions/overlays/uds/` | Static binary on distroless, 64 MiB limit. The skeleton uses about 3 MB RSS at 30 req/s. |
 | SC8 | Not started | | Only the socket path and endpoint are configurable |
 
 ## Trace context (CTX)
@@ -74,11 +74,11 @@ Last updated: 29 November 2026.
 | PF3 | Done | `deploy/functions/` | The socket volume is an in-memory `emptyDir` |
 | PF4 | Not started | | Depends on SC8 |
 | PF5 | Done | `Makefile`, `deploy/cluster/up.sh`, `scripts/smoke.py` | Cluster sizes: `up`, `up-kafka`, `up-full` |
-| PF6 | Done | `.github/workflows/ci.yml` | Also checks pinned versions and the WSL setup |
-| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh` | The section 7 versions are pinned. The OpenTelemetry Python SDK is pinned. kind and k6 are pinned before the final runs. |
+| PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. Also checks pinned versions and the WSL setup. |
+| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is pinned. |
 | PF8 | Not started | `experiments/README.md` | Documented, not automated |
-| PF9 | Skeleton | `deploy/platform/monitoring/` | kube-prometheus-stack is installed. Knative autoscaler and span metrics aren't scraped, and there is no dashboard. |
-| PF10 | Open | `deploy/functions/base/` | Choose the concurrency target (R6) |
+| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. Span counts wait for CL5 and SC6. |
+| PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). The final choice is made at integration. |
 
 ## KPIs (K) and experiments (E), WS-experiments
 

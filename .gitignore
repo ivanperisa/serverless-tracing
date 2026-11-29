@@ -14,3 +14,6 @@ __pycache__/
 
 # Raw experiment output: see experiments/README.md
 experiments/results/
+
+# Shutdown-test output: see deploy/tests/shutdown/README.md
+deploy/tests/shutdown/results/

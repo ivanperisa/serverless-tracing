@@ -14,8 +14,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e 'client[dev]'
-      - run: ruff check client functions scripts
-      - run: ruff format --check client functions scripts
+      - run: ruff check client functions scripts deploy/tests
+      - run: ruff format --check client functions scripts deploy/tests
       - run: pytest
         working-directory: client
 
@@ -40,11 +40,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check pinned versions
         run: scripts/check-versions.sh
-      - name: Render every tracing mode
+      - name: Install kubeconform
         run: |
-          for mode in none otel-sync otel-batch uds; do
-            kubectl kustomize "deploy/functions/overlays/$mode" > /dev/null
-          done
+          source deploy/versions.env
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+      - name: Validate every tracing mode and the platform manifests
+        run: scripts/validate-manifests.sh
 
   # Follows the README's Windows setup, apart from Docker and the cluster.
   windows-wsl:
@@ -67,3 +69,4 @@ jobs:
       - run: docker build -f functions/Dockerfile --build-arg FUNCTION=order-api .
       - run: docker build -f functions/Dockerfile --build-arg FUNCTION=order-writer .
       - run: docker build sidecar
+      - run: docker build deploy/tests/shutdown

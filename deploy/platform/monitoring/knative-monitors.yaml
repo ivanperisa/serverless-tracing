@@ -1,0 +1,36 @@
+# Scrapes the Knative autoscaler and activator (plan PF9). deploy/cluster/up.sh
+# turns on their Prometheus export with metrics-protocol: prometheus.
+# Based on knative-extensions/monitoring, config/serving-monitors.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: autoscaler
+  namespace: knative-serving
+spec:
+  selector:
+    matchLabels:
+      app: autoscaler
+  namespaceSelector:
+    matchNames: [knative-serving]
+  endpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 15s
+      honorLabels: true
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: activator
+  namespace: knative-serving
+spec:
+  selector:
+    matchLabels:
+      app: activator
+  namespaceSelector:
+    matchNames: [knative-serving]
+  endpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 15s
+      honorLabels: true

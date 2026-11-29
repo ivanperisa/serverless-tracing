@@ -23,6 +23,13 @@ HTTP request ──▶│ queue-proxy ──▶ function ──span──▶ spa
 
 Knative scales the pod down and sends SIGTERM to its containers. The sidecar sends every remaining span before it exits (SC5). Getting this order right is the core of RQ2. See [R1 in risks.md](risks.md#r1-container-start-and-shutdown-order).
 
+The shutdown test on Knative 1.24 (`make shutdown-test`) showed this order:
+
+1. Knative puts a `preStop` hook on the function and the sidecar that waits for the queue-proxy to drain in-flight requests. This takes about 30 s, and the grace period is 300 s.
+2. Then the function and the sidecar get SIGTERM at the same moment. So the sidecar has to keep reading until the socket has been quiet (SC5), because the function may still write after SIGTERM.
+
+At start-up, nothing orders the two containers either. On a cold start, the first request can reach the function before the sidecar is listening, and its spans are dropped and counted (CL4, CL5). This was measured with a Python probe in place of the sidecar. [Decision 0004](decisions/0004-wait-for-sidecar-socket.md) proposes a fix, but it waits for a re-test with the Go sidecar.
+
 ## Trace context
 
 The context crosses Kafka as described in [CTX1–CTX3](plan.md#45-trace-context-propagation-ctx). We checked which header carries it. For a Kafka message with a `traceparent` header, a KafkaSource delivered these HTTP headers to the function:

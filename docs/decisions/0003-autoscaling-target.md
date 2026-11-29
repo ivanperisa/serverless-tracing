@@ -1,0 +1,28 @@
+# 0003: Provisional per-pod concurrency target
+
+Status: Accepted, provisional. Re-check at the integration milestone on 22 December.
+
+## Context
+
+The plan asks for a lower per-pod concurrency target, identical for every mode (PF10), because Knative's default of about 70 concurrent requests per pod hides any replica effect at laptop request rates (R6).
+
+Concurrency is roughly request rate times request duration. E3 runs at 10–100 req/s, and an untraced request takes a few milliseconds, so `none` and `uds` stay well below one concurrent request. If `otel-sync` adds 10–30 ms per request, it adds up to about 3 concurrent requests at 100 req/s. Only a target near 1 turns that difference into replicas.
+
+With a low target, Knative's default target burst capacity (211) keeps the activator in the request path at all times, which adds latency and noise (R5).
+
+## Decision
+
+Set these annotations in `deploy/functions/base/`, so that both functions get them in every mode:
+
+- `autoscaling.knative.dev/target: "1"`
+- `autoscaling.knative.dev/target-burst-capacity: "0"`, so that the activator is in the path only while a function is scaled to zero
+
+## Consequences
+
+- E1 and E3 run under the same autoscaling. In E1, modes with slower requests may get more replicas, which is part of what RQ1 and RQ3 measure.
+- The value is a guess. At integration, measure each mode's request duration on the cluster. If `otel-sync` doesn't add replicas at E3's rates, or `none` already scales out, change the target here and record why.
+- Scale-from-zero still goes through the activator, which affects E2 and the first requests of every run.
+
+## Observed
+
+On 24 November, 30 req/s from zero in `uds` mode scaled `order-api` to 28 pods in panic mode before it settled back to 1 pod (see R6 in `docs/risks.md`). The target works as intended once the function is warm. Cold starts, though, need a warm-up or `min-scale` in E1 and E3, and possibly a `max-scale` cap. Decide this at integration.

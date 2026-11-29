@@ -3,6 +3,8 @@ CLUSTER := sltrace
 IMAGES := dev.local/order-api:dev dev.local/order-writer:dev dev.local/sltrace-sidecar:dev
 VENV := client/.venv
 
+include deploy/versions.env
+
 .DEFAULT_GOAL := help
 
 .PHONY: help
@@ -10,12 +12,8 @@ help: ## Show this help
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
 .PHONY: check-tools
-check-tools: ## Check that the required tools are installed
-	@for tool in docker kind kubectl helm k6 go python3; do \
-		command -v $$tool >/dev/null || { echo "Missing: $$tool"; exit 1; }; \
-	done; \
-	docker info >/dev/null 2>&1 || { echo "Docker is not running"; exit 1; }; \
-	echo "All tools found"
+check-tools: ## Check the tools, their versions and the Linux kernel limits kind needs
+	@scripts/check-tools.sh
 
 .PHONY: up
 up: check-tools ## Create the cluster with Knative Serving and Jaeger
@@ -46,15 +44,23 @@ deploy: ## Deploy the functions, e.g. make deploy MODE=none (none|otel-sync|otel
 	kubectl wait ksvc --all -n functions --for=condition=Ready --timeout=180s
 
 .PHONY: deploy-eventing
-deploy-eventing: ## Connect Kafka to order-writer (needs up-full)
+deploy-eventing: ## Connect Kafka to order-writer (needs up-kafka or up-full)
 	kubectl apply -f deploy/functions/eventing/kafka-source.yaml
 
 .PHONY: smoke
 smoke: ## Check that spans from both functions reach Jaeger (needs MODE=uds)
 	python3 scripts/smoke.py
 
+.PHONY: shutdown-test
+shutdown-test: ## Test the container shutdown order for risk R1 (SCENARIO=in-flight|scale-to-zero)
+	SCENARIO=$(or $(SCENARIO),in-flight) deploy/tests/shutdown/run.sh
+
+.PHONY: startup-test
+startup-test: ## Test whether cold-start requests arrive before the sidecar listens (WAIT_FOR_SOCKET=5 to compare)
+	WAIT_FOR_SOCKET=$(or $(WAIT_FOR_SOCKET),0) RUNS=$(or $(RUNS),3) deploy/tests/shutdown/startup.sh
+
 $(VENV)/.installed: client/pyproject.toml
-	python3 -m venv $(VENV)
+	python$(PYTHON_VERSION) -m venv $(VENV)
 	$(VENV)/bin/pip install --quiet -e 'client[dev]'
 	touch $@
 
@@ -71,11 +77,8 @@ test-sidecar:
 
 .PHONY: lint
 lint: $(VENV)/.installed ## Run the formatters and linters in check mode
-	$(VENV)/bin/ruff check client functions scripts
-	$(VENV)/bin/ruff format --check client functions scripts
+	$(VENV)/bin/ruff check client functions scripts deploy/tests
+	$(VENV)/bin/ruff format --check client functions scripts deploy/tests
 	cd sidecar && test -z "$$(gofmt -l .)" && go vet ./...
 	scripts/check-versions.sh
-	kubectl kustomize deploy/functions/overlays/none > /dev/null
-	kubectl kustomize deploy/functions/overlays/otel-sync > /dev/null
-	kubectl kustomize deploy/functions/overlays/otel-batch > /dev/null
-	kubectl kustomize deploy/functions/overlays/uds > /dev/null
+	scripts/validate-manifests.sh
