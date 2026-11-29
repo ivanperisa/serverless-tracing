@@ -1,0 +1,52 @@
+# Shutdown-order probe for risk R1. Applied by run.sh, never by `make deploy`.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shutdown-test
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: shutdown-probe
+  namespace: shutdown-test
+spec:
+  template:
+    metadata:
+      annotations:
+        # Same autoscaling as deploy/functions/base (decision 0003), so the probe
+        # goes through the same shutdown path as the experiments.
+        autoscaling.knative.dev/target: "1"
+        autoscaling.knative.dev/target-burst-capacity: "0"
+        # One pod, so run.sh knows which pod to watch.
+        autoscaling.knative.dev/max-scale: "1"
+    spec:
+      containers:
+        # Container names and the socket path match the uds overlay.
+        - name: function
+          image: dev.local/shutdown-probe:dev
+          imagePullPolicy: IfNotPresent
+          args: [function]
+          ports:
+            - containerPort: 8080
+          env:
+            - name: SEND_INTERVAL
+              value: "0.1"
+            - name: SEND_AFTER_TERM
+              value: "20"
+          volumeMounts:
+            - name: sltrace-socket
+              mountPath: /var/run/sltrace
+        - name: sidecar
+          image: dev.local/shutdown-probe:dev
+          imagePullPolicy: IfNotPresent
+          args: [receiver]
+          env:
+            - name: LINGER
+              value: "30"
+          volumeMounts:
+            - name: sltrace-socket
+              mountPath: /var/run/sltrace
+      volumes:
+        - name: sltrace-socket
+          emptyDir:
+            medium: Memory

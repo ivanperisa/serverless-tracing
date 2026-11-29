@@ -41,14 +41,14 @@ After `make up-kafka` or `make up-full`, run `make deploy-eventing` to connect K
 
 ## Setup
 
-You need Docker, Go, kind, kubectl, helm, k6, Python 3 and make. Run `make check-tools` to confirm everything is found.
+You need Docker, Go, kind, kubectl, helm, k6, kubeconform, Python 3 and make. Run `make check-tools` to confirm everything is found.
 
 ### macOS
 
 Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/), then:
 
 ```bash
-brew install go kind helm k6 kubectl
+brew install go kind helm k6 kubectl kubeconform
 ```
 
 ### Windows
@@ -74,6 +74,16 @@ Install [Docker Engine](https://docs.docker.com/engine/install/). On Ubuntu or D
 ```bash
 scripts/install-tools-linux.sh
 ```
+
+kind needs higher inotify limits than Ubuntu's defaults. Without them, kube-proxy crashes with "too many open files" and `make up` times out. Raise them permanently with:
+
+```bash
+printf 'fs.inotify.max_user_watches=524288\nfs.inotify.max_user_instances=512\n' \
+  | sudo tee /etc/sysctl.d/99-kind.conf
+sudo sysctl --system
+```
+
+`make check-tools` stops with this advice when the limits are too low.
 
 ### Changing Docker's memory
 
@@ -107,7 +117,7 @@ Each workstream has an issue with a map of its part of the system, a first task,
 | Sidecar | SC | `sidecar/` | Danil Gorlatov | 25 Nov – 17 Dec | [#1](https://github.com/ivanperisa/serverless-tracing/issues/1) |
 | Pipeline | PL, CTX | `functions/`, `deploy/functions/eventing/` | Juraj Povinec | 25 Nov – 17 Dec | [#2](https://github.com/ivanperisa/serverless-tracing/issues/2) |
 | Client | CL, M | `client/` | Ivan Perisa | 25 Nov – 17 Dec | [#3](https://github.com/ivanperisa/serverless-tracing/issues/3) |
-| Platform | PF | `deploy/` | Jonathan Maier | 25 Nov – 17 Dec | [#4](https://github.com/ivanperisa/serverless-tracing/issues/4) |
+| Platform | PF | `deploy/`, `scripts/`, `Makefile` | Jonathan Maier | 25 Nov – 17 Dec | [#4](https://github.com/ivanperisa/serverless-tracing/issues/4) |
 | Experiments | E, K | `experiments/` | Ioana Salaru | 18 Dec – 3 Jan | [#5](https://github.com/ivanperisa/serverless-tracing/issues/5) |
 
 The integration milestone is 22 December. Final runs are 4–10 January, and the analysis and report 11–19 January.

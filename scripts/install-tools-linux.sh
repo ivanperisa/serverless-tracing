@@ -3,11 +3,10 @@
 # Docker is not installed here: see the setup section of the README.
 set -euo pipefail
 
-GO_VERSION=1.27.3
-KIND_VERSION=v0.33.0
-KUBECTL_VERSION=v1.36.1
-HELM_VERSION=v4.3.1
-K6_VERSION=v2.3.0
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# The versions are pinned in one place (plan PF7).
+# shellcheck source=../deploy/versions.env
+source "$root/deploy/versions.env"
 
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
@@ -29,8 +28,17 @@ trap 'rm -rf "$work"' EXIT
 $sudo apt-get update -qq
 $sudo apt-get install -y -qq build-essential ca-certificates curl python3 python3-venv
 
-echo "Installing Go $GO_VERSION"
-curl -fsSL "https://go.dev/dl/go$GO_VERSION.linux-$arch.tar.gz" -o "$work/go.tar.gz"
+# Ubuntu 24.04 ships an older Python, so take the pinned one from the deadsnakes PPA.
+if ! apt-cache show "python$PYTHON_VERSION" >/dev/null 2>&1; then
+  echo "Adding the deadsnakes PPA for Python $PYTHON_VERSION"
+  $sudo apt-get install -y -qq software-properties-common
+  $sudo add-apt-repository -y ppa:deadsnakes/ppa
+  $sudo apt-get update -qq
+fi
+$sudo apt-get install -y -qq "python$PYTHON_VERSION" "python$PYTHON_VERSION-venv"
+
+echo "Installing Go $GO_RELEASE"
+curl -fsSL "https://go.dev/dl/go$GO_RELEASE.linux-$arch.tar.gz" -o "$work/go.tar.gz"
 $sudo rm -rf /usr/local/go
 $sudo tar -xzf "$work/go.tar.gz" -C /usr/local
 $sudo ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
@@ -53,5 +61,11 @@ curl -fsSL "https://github.com/grafana/k6/releases/download/$K6_VERSION/k6-$K6_V
   -o "$work/k6.tar.gz"
 tar -xzf "$work/k6.tar.gz" -C "$work"
 $sudo install -m 0755 "$work/k6-$K6_VERSION-linux-$arch/k6" /usr/local/bin/k6
+
+echo "Installing kubeconform $KUBECONFORM_VERSION"
+curl -fsSL "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-$arch.tar.gz" \
+  -o "$work/kubeconform.tar.gz"
+tar -xzf "$work/kubeconform.tar.gz" -C "$work"
+$sudo install -m 0755 "$work/kubeconform" /usr/local/bin/kubeconform
 
 echo "All tools installed"

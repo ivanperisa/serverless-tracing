@@ -1,5 +1,5 @@
 # Triggers order-writer for each message on the "orders" topic.
-# Applied with `make deploy-eventing`, which needs the full cluster profile.
+# Applied with `make deploy-eventing`, which needs the kafka or full cluster profile.
 apiVersion: sources.knative.dev/v1
 kind: KafkaSource
 metadata:
