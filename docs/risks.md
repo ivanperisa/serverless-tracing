@@ -40,7 +40,7 @@ Times are relative to the trigger: the pod deletion, or the end of the last requ
 
 ## R2: sidecar overhead under load
 
-**Next:** the client benchmark (CL7) shows whether JSON encoding is too slow, and E3 measures the sidecar's RSS against K5. The sidecar runs with a 64 MiB memory limit (`deploy/functions/overlays/uds/`).
+**Next:** the client benchmark exists (CL7, `client/bench/send_path.py`). On an i7-13700H in WSL2 with Python 3.13, a span takes p50 17.5 µs, p99 94.8 µs and mean 22.3 µs, of which `json.dumps` is p50 5.1 µs, p99 13.7 µs and mean 6.0 µs. Three spans per request cost a mean of 0.067 ms and a p99 of 0.284 ms, well under K1's 3 ms, so JSON encoding doesn't need replacing with a binary format. E3 measures the sidecar's RSS against K5. The sidecar runs with a 64 MiB memory limit (`deploy/functions/overlays/uds/`).
 
 ## R3: baseline exporters lose less than expected
 
