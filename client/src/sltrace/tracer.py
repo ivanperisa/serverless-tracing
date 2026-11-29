@@ -4,7 +4,6 @@ Requirements: docs/plan.md, section 4.2 (CL1-CL7) and section 6 (modes).
 Walking-skeleton version. See docs/span-contract.md for the wire format.
 
 TODO(CL5): report the drop counter so experiments can use it.
-TODO(CL7): benchmark the send path, including JSON encoding, against K1 (< 3 ms).
 """
 
 import json

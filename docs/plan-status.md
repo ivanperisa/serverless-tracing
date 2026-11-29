@@ -21,7 +21,7 @@ Last updated: 29 November 2026.
 | CL4 | Done | `client/src/sltrace/tracer.py` | |
 | CL5 | Skeleton | `Tracer.dropped` | Counted but not reported anywhere |
 | CL6 | Done | `client/src/sltrace/tracer.py`, `client/src/sltrace/_otel.py` | All four modes are implemented. The OTel modes use SDK defaults, an always-on sampler and OTLP/HTTP. `make smoke` passes in both OTel modes. |
-| CL7 | Not started | | |
+| CL7 | Done | `client/bench/send_path.py` | Run by hand with `client/.venv/bin/python client/bench/send_path.py`. Prints p50, p99 and mean per span and for JSON encoding alone, and the per-request estimate against K1. Results are in R2 in `docs/risks.md`. |
 
 ## Helper sidecar (SC), WS-sidecar
 
