@@ -28,6 +28,15 @@ trap 'rm -rf "$work"' EXIT
 $sudo apt-get update -qq
 $sudo apt-get install -y -qq build-essential ca-certificates curl python3 python3-venv
 
+# Ubuntu 24.04 ships an older Python, so take the pinned one from the deadsnakes PPA.
+if ! apt-cache show "python$PYTHON_VERSION" >/dev/null 2>&1; then
+  echo "Adding the deadsnakes PPA for Python $PYTHON_VERSION"
+  $sudo apt-get install -y -qq software-properties-common
+  $sudo add-apt-repository -y ppa:deadsnakes/ppa
+  $sudo apt-get update -qq
+fi
+$sudo apt-get install -y -qq "python$PYTHON_VERSION" "python$PYTHON_VERSION-venv"
+
 echo "Installing Go $GO_RELEASE"
 curl -fsSL "https://go.dev/dl/go$GO_RELEASE.linux-$arch.tar.gz" -o "$work/go.tar.gz"
 $sudo rm -rf /usr/local/go

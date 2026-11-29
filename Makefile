@@ -3,6 +3,8 @@ CLUSTER := sltrace
 IMAGES := dev.local/order-api:dev dev.local/order-writer:dev dev.local/sltrace-sidecar:dev
 VENV := client/.venv
 
+include deploy/versions.env
+
 .DEFAULT_GOAL := help
 
 .PHONY: help
@@ -58,7 +60,7 @@ startup-test: ## Test whether cold-start requests arrive before the sidecar list
 	WAIT_FOR_SOCKET=$(or $(WAIT_FOR_SOCKET),0) RUNS=$(or $(RUNS),3) deploy/tests/shutdown/startup.sh
 
 $(VENV)/.installed: client/pyproject.toml
-	python3 -m venv $(VENV)
+	python$(PYTHON_VERSION) -m venv $(VENV)
 	$(VENV)/bin/pip install --quiet -e 'client[dev]'
 	touch $@
 

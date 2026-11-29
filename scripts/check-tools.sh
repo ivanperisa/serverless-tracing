@@ -8,7 +8,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=../deploy/versions.env
 source "$root/deploy/versions.env"
 
-for tool in docker kind kubectl helm k6 kubeconform go python3; do
+for tool in docker kind kubectl helm k6 kubeconform go python3 "python$PYTHON_VERSION"; do
   command -v "$tool" >/dev/null || { echo "Missing: $tool"; exit 1; }
 done
 docker info >/dev/null 2>&1 || { echo "Docker is not running"; exit 1; }
@@ -39,7 +39,5 @@ warn_version kubectl "$(kubectl version --client -o json | python3 -c 'import js
 warn_version helm "$(helm version --short | cut -d+ -f1)" "$HELM_VERSION"
 warn_version k6 "$(k6 version | awk 'NR==1 {print $2}')" "$K6_VERSION"
 warn_version kubeconform "$(kubeconform -v)" "$KUBECONFORM_VERSION"
-# make test runs the client tests with this Python. CI uses the pinned one.
-warn_version python3 "$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')" "$PYTHON_VERSION"
 
 echo "All tools found"
