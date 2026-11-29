@@ -9,7 +9,7 @@ The implementation status of every ID in the [technical plan](plan.md). Update a
 | Not started | Nothing exists yet |
 | Open | Needs a choice that the plan leaves to a workstream |
 
-Last updated: 24 November 2026, before the workstreams start.
+Last updated: 29 November 2026.
 
 ## Tracing client (CL), WS-client
 
@@ -20,7 +20,7 @@ Last updated: 24 November 2026, before the workstreams start.
 | CL3 | Done | `client/src/sltrace/tracer.py` | Tested against `contract/examples/` |
 | CL4 | Done | `client/src/sltrace/tracer.py` | |
 | CL5 | Skeleton | `Tracer.dropped` | Counted but not reported anywhere |
-| CL6 | Skeleton | `client/src/sltrace/tracer.py` | `none` and `uds` work. `otel-sync` and `otel-batch` exit at startup. |
+| CL6 | Done | `client/src/sltrace/tracer.py`, `client/src/sltrace/_otel.py` | All four modes are implemented. The OTel modes use SDK defaults, an always-on sampler and OTLP/HTTP. `make smoke` passes in both OTel modes. |
 | CL7 | Not started | | |
 
 ## Helper sidecar (SC), WS-sidecar
@@ -61,8 +61,8 @@ Last updated: 24 November 2026, before the workstreams start.
 | ID | Status | Where | Notes |
 |---|---|---|---|
 | M-none | Done | `deploy/functions/overlays/none/` | Does no tracing work |
-| M-otel-sync | Skeleton | `deploy/functions/overlays/otel-sync/` | Overlay exists. The function exits at startup (CL6). |
-| M-otel-batch | Skeleton | `deploy/functions/overlays/otel-batch/` | Overlay exists. The function exits at startup (CL6). |
+| M-otel-sync | Done | `deploy/functions/overlays/otel-sync/` | Spans from both functions reach Jaeger (`make smoke`) |
+| M-otel-batch | Done | `deploy/functions/overlays/otel-batch/` | Spans from both functions reach Jaeger (`make smoke`) |
 | M-uds | Skeleton | `deploy/functions/overlays/uds/` | Works end to end with the sidecar skeleton |
 
 ## Platform, build and deployment (PF), WS-platform
@@ -75,7 +75,7 @@ Last updated: 24 November 2026, before the workstreams start.
 | PF4 | Not started | | Depends on SC8 |
 | PF5 | Done | `Makefile`, `deploy/cluster/up.sh`, `scripts/smoke.py` | Cluster sizes: `up`, `up-kafka`, `up-full` |
 | PF6 | Done | `.github/workflows/ci.yml` | Also checks pinned versions and the WSL setup |
-| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh` | The section 7 versions are pinned. kind, k6 and the OpenTelemetry Python SDK are pinned before the final runs. |
+| PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh` | The section 7 versions are pinned. The OpenTelemetry Python SDK is pinned. kind and k6 are pinned before the final runs. |
 | PF8 | Not started | `experiments/README.md` | Documented, not automated |
 | PF9 | Skeleton | `deploy/platform/monitoring/` | kube-prometheus-stack is installed. Knative autoscaler and span metrics aren't scraped, and there is no dashboard. |
 | PF10 | Open | `deploy/functions/base/` | Choose the concurrency target (R6) |

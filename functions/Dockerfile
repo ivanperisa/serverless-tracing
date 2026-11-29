@@ -7,6 +7,6 @@ WORKDIR /app
 COPY functions/requirements.txt ./
 RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
 COPY client ./client
-RUN pip install --no-cache-dir --root-user-action=ignore ./client
+RUN pip install --no-cache-dir --root-user-action=ignore './client[otel]'
 COPY functions/${FUNCTION}/main.py ./main.py
 ENTRYPOINT ["python", "/app/main.py"]
