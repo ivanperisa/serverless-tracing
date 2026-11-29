@@ -40,7 +40,7 @@ Times are relative to the trigger: the pod deletion, or the end of the last requ
 
 ## R2: sidecar overhead under load
 
-**Next:** the client benchmark exists (CL7, `client/bench/send_path.py`). Its results decide whether JSON encoding is too slow: TODO(Ivan): paste the numbers from your run (machine, per-span p50/p99/mean, `json.dumps` p50/p99/mean, per-request estimate against K1). E3 measures the sidecar's RSS against K5. The sidecar runs with a 64 MiB memory limit (`deploy/functions/overlays/uds/`).
+**Next:** the client benchmark exists (CL7, `client/bench/send_path.py`). Its results decide whether JSON encoding is too slow: TODO(CL7): paste the numbers from your run (machine, per-span p50/p99/mean, `json.dumps` p50/p99/mean, per-request estimate against K1). E3 measures the sidecar's RSS against K5. The sidecar runs with a 64 MiB memory limit (`deploy/functions/overlays/uds/`).
 
 ## R3: baseline exporters lose less than expected
 
