@@ -15,12 +15,15 @@ export const options = {
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
 };
 
-const target = __ENV.TARGET || 'http://localhost:8080/orders';
+const target = __ENV.TARGET || 'http://localhost:18080/orders';
 const params = {
-  headers: { Host: 'order-api.functions.knative.test', 'Content-Type': 'application/json' },
+  headers: {
+    Host: 'order-api.functions.example.com',
+    'Content-Type': 'application/json',
+  },
 };
 
 export default function () {
-  const response = http.post(target, JSON.stringify({ item: 'demo', quantity: 1 }), params);
+  const response = http.post(target, JSON.stringify({ order_id: `k6-${__VU}-${__ITER}`, item: 'demo', quantity: 1 }), params);
   check(response, { accepted: (r) => r.status === 202 });
 }
