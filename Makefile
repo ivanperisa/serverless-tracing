@@ -20,7 +20,7 @@ up: check-tools ## Create the cluster with Knative Serving and Jaeger
 	deploy/cluster/up.sh core
 
 .PHONY: up-kafka
-up-kafka: check-tools ## Create the cluster with Knative, Jaeger and Kafka, without monitoring
+up-kafka: check-tools ## Create the cluster with Knative, Jaeger, Kafka and PostgreSQL, without monitoring
 	deploy/cluster/up.sh kafka
 
 .PHONY: up-full
