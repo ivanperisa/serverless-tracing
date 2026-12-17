@@ -13,6 +13,7 @@ crds=(
   "services.serving.knative.dev v1"
   "kafkasources.sources.knative.dev v1"
   "servicemonitors.monitoring.coreos.com v1"
+  "podmonitors.monitoring.coreos.com v1"
   "kafkas.kafka.strimzi.io v1"
   "kafkanodepools.kafka.strimzi.io v1"
   "kafkatopics.kafka.strimzi.io v1"
