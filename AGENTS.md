@@ -47,7 +47,7 @@ The other docs:
 
 ```bash
 make test lint                      # Run before every commit; CI runs the same checks
-make up && make build && make deploy MODE=uds && make smoke
+make up-kafka && make build && make deploy MODE=uds && make deploy-eventing && make smoke
 make help                           # Lists every target
 ```
 

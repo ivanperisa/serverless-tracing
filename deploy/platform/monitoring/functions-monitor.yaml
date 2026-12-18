@@ -1,0 +1,17 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: functions
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [functions]
+  selector:
+    matchExpressions:
+      - key: serving.knative.dev/service
+        operator: In
+        values: [order-api, order-writer]
+  podMetricsEndpoints:
+    - port: user-port
+      path: /metrics
+      interval: 15s

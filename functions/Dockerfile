@@ -8,5 +8,5 @@ COPY functions/requirements.txt ./
 RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
 COPY client ./client
 RUN pip install --no-cache-dir --root-user-action=ignore './client[otel]'
-COPY functions/${FUNCTION}/main.py ./main.py
+COPY functions/timers.py functions/orders.py functions/${FUNCTION}/main.py ./
 ENTRYPOINT ["python", "/app/main.py"]

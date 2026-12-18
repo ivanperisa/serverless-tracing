@@ -7,7 +7,7 @@ The plan lists each risk with its impact, likelihood and mitigation, in [section
 | [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Answered, needs SC5. Start-up loss re-tested at integration | Platform, Sidecar, Client |
 | [R2: sidecar overhead](#r2-sidecar-overhead-under-load) | Open | Sidecar, Client |
 | [R3: baseline exporters](#r3-baseline-exporters-lose-less-than-expected) | Open | Client, Experiments |
-| [R4: Kafka hiding overhead](#r4-kafka-hides-the-tracing-overhead) | Open | Pipeline |
+| [R4: Kafka hiding overhead](#r4-kafka-hides-the-tracing-overhead) | Measured, re-check in E1 | Pipeline |
 | [R5: measurement noise](#r5-measurement-noise) | Open | Experiments |
 | [R6: autoscaler defaults](#r6-autoscaler-defaults-hide-the-replica-effect) | Mitigated, provisional, see cold-start finding | Platform, Experiments |
 | [R7: late spans](#r7-late-spans-counted-as-lost) | Open | Experiments |
@@ -35,6 +35,7 @@ Times are relative to the trigger: the pod deletion, or the end of the last requ
 - The queue-proxy drains in-flight requests before either container gets SIGTERM. After the trigger, every container waits about 30 s in its preStop hook, so spans recorded inside a request are normally written before SIGTERM.
 - The function and the sidecar get SIGTERM **at the same moment**, not one after the other. Anything the function writes after SIGTERM, such as a final flush, is received only if the sidecar keeps reading. So SC5 has to keep reading until the socket has been quiet for a while, not flush once and exit. The datagram socket stays usable as long as the sidecar holds it open.
 - **At start-up, spans are lost** when the function starts before the sidecar listens. In the shutdown test that was 2–3 spans per pod. The start-up test (`make startup-test`) shows that on a cold start, the **first request** reaches the function 59–108 ms before the sidecar is listening, so its spans are lost after every scale-from-zero. **Caveat:** the probe stands in for both containers. The real function imports FastAPI and starts slower, and the Go sidecar starts faster, so the race may not happen with the real containers. Re-test at integration on 22 December.
+- **Partial re-test with the real containers.** On 15 December, in `uds` mode with the real functions and the Go sidecar skeleton, `make smoke` sent its first order after both functions had scaled to zero. In three of three runs, all four spans of that first order reached Jaeger. The client doesn't report its drop counter yet (CL5), so this shows that these three orders lost nothing, not a measured drop count. The re-test at integration still decides decision 0004.
 - **Fixes tried:** native sidecars are rejected by Knative 1.24, and a readiness probe on the sidecar doesn't delay cold-start routing. Making the function wait for the socket before it opens its port does fix it, at no measurable cold-start cost. That is proposed in [decision 0004](decisions/0004-wait-for-sidecar-socket.md), which is on hold until the re-test.
 - **For R3:** in-function exporters also get the 30 s drain before SIGTERM, which is plenty for `BatchSpanProcessor`'s default 5 s delay. After a normal scale-down, `otel-batch` will likely lose nothing, so E2's case with spans still pending matters.
 
@@ -50,7 +51,24 @@ Times are relative to the trigger: the pod deletion, or the end of the last requ
 
 ## R4: Kafka hides the tracing overhead
 
-**Next:** time the Kafka publish separately (PL4). If it dominates the response time, `order-api` publishes without waiting for the acknowledgement.
+**Test:** on 15 December 2026, `none` mode on warm pods, with the constant-rate load of `experiments/exp1-latency/load.js`. There were three 60 s runs at 10 req/s and three at 50 req/s. `order-api` ran on one pod throughout, and no request failed. The timers come from Prometheus (PL4, PL6). The machine was an Apple M3 laptop with 16 GB of RAM, running Docker in OrbStack with 11.5 GB. It isn't the reference machine, so the numbers are preliminary.
+
+| Rate | HTTP response, mean (p95) | `order-api` execution, mean | Kafka publish, mean | Publish share of execution | Publish share of response |
+|---|---|---|---|---|---|
+| 10 req/s | 5.7–6.6 ms (9.2–11.3 ms) | 0.99–1.16 ms | 0.88–1.05 ms | 88–90 % | 15–16 % |
+| 50 req/s | 2.9–3.3 ms (5.4–5.7 ms) | 0.51–0.58 ms | 0.45–0.51 ms | 89 % | 15–17 % |
+
+Each range runs from the lowest to the highest of the three runs. The response times come from k6, and the other columns from the functions' timers.
+
+**What this means:**
+
+- Waiting for Kafka's acknowledgement takes 0.5–1 ms. That is almost all of `order-api`'s own execution time, but only about a sixth of the response time that k6 sees. The rest is spent in Kourier, the queue-proxy and HTTP.
+- `none` responds well under the 50 ms limit of K3. Its highest p95 was 11.3 ms.
+- The plan's rule is to stop waiting for the acknowledgement when the publish dominates the response time. It doesn't, so `order-api` keeps waiting.
+- K4 subtracts `none`'s execution duration, so the publish cancels out there. It only makes relative differences smaller, such as the percentage in K3.
+- Responses were faster at 50 req/s than at 10 req/s in all three runs. We didn't measure why. A likely cause is processes waking up from idle between requests at the lower rate.
+
+**Next:** re-check the shares in E1 on the reference machine. If the team decides that "dominates" refers to the execution time instead, `order-api` would publish without waiting, which needs a decision record.
 
 ## R5: measurement noise
 

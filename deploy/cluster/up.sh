@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Creates the kind cluster and installs the platform. Safe to run again.
-#   up.sh core  Knative Serving and Jaeger: enough for `make smoke`
-#   up.sh kafka core plus Eventing and Kafka: for pipeline work on less memory
-#   up.sh full  kafka plus PostgreSQL, Prometheus and Grafana
+#   up.sh core  Knative Serving and Jaeger: for client and sidecar work
+#   up.sh kafka core plus Eventing, Kafka and PostgreSQL: the whole pipeline, enough for `make smoke`
+#   up.sh full  kafka plus Prometheus and Grafana
 set -euo pipefail
 
 profile="${1:-core}"
@@ -114,6 +114,7 @@ case "$profile" in
     install_jaeger
     install_eventing
     install_kafka
+    install_postgres
     ;;
   full)
     install_cluster

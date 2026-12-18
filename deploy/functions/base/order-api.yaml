@@ -24,6 +24,8 @@ spec:
           env:
             - name: SLTRACE_MODE
               value: none
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: tracing-kafka-bootstrap.kafka.svc.cluster.local:9092
           resources:
             requests:
               cpu: 100m
