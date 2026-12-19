@@ -9,7 +9,7 @@ The implementation status of every ID in the [technical plan](plan.md). Update a
 | Not started | Nothing exists yet |
 | Open | Needs a choice that the plan leaves to a workstream |
 
-Last updated: 29 November 2026.
+Last updated: 15 December 2026.
 
 ## Tracing client (CL), WS-client
 
@@ -41,19 +41,19 @@ Last updated: 29 November 2026.
 | ID | Status | Where | Notes |
 |---|---|---|---|
 | CTX1 | Done | `client/src/sltrace/tracer.py`, `functions/order-api/main.py` | |
-| CTX2 | Not started | `functions/order-api/main.py` | Waits for PL1 |
-| CTX3 | Not started | `functions/order-writer/main.py` | The header was verified by hand: see [architecture.md](architecture.md#trace-context) |
+| CTX2 | Done | `functions/order-api/main.py` | The `order-api.kafka_publish` span's context goes in a `traceparent` Kafka header, in traced modes only |
+| CTX3 | Done | `functions/order-writer/main.py` | Reads `Ce-Kafkaheadertraceparent`, then `traceparent`. `make smoke` checks that each order's spans form one tree in all four modes. |
 
 ## Demo pipeline (PL), WS-pipeline
 
 | ID | Status | Where | Notes |
 |---|---|---|---|
-| PL1 | Skeleton | `functions/order-api/main.py` | Returns 202 with the trace ID, but doesn't publish to Kafka |
-| PL2 | Skeleton | `deploy/functions/eventing/kafka-source.yaml` | Delivery works. `order-writer` doesn't parse the CloudEvent. |
-| PL3 | Not started | `functions/order-writer/main.py` | PostgreSQL is deployed by `make up-full` |
-| PL4 | Not started | | |
-| PL5 | Not started | | |
-| PL6 | Not started | | |
+| PL1 | Done | `functions/order-api/main.py` | Validates the order (422 if invalid), publishes it to `orders` and waits for the acknowledgement. Returns 202 with the order ID and trace ID, or 503 if Kafka doesn't acknowledge within 5 s. |
+| PL2 | Done | `deploy/functions/eventing/kafka-source.yaml`, `functions/order-writer/main.py` | `order-writer` parses the order from the CloudEvent body. KafkaSource sends no `Content-Type` header, so `order-writer` turns off FastAPI's strict content-type check. |
+| PL3 | Done | `functions/order-writer/main.py`, `deploy/platform/postgres/postgres.yaml` | An init script in the Postgres manifest creates the `orders` table. A redelivered message leaves one row. PostgreSQL now comes with `make up-kafka`. |
+| PL4 | Done | `functions/order-api/main.py` | Timed by `sltrace_kafka_publish_seconds` in every mode, and by the `order-api.kafka_publish` span in traced modes. Measurements are in R4 in `docs/risks.md`. |
+| PL5 | Done | `scripts/smoke.py` | `make smoke` sends an order and checks for one database row and one connected trace. It passed in all four modes. Under the R4 load, 18,195 accepted orders gave 18,195 distinct rows. |
+| PL6 | Done | `functions/timers.py` | `sltrace_execution_seconds{function}` on each function's `/metrics`, in every mode. A PodMonitor scrapes it with `make up-full`. |
 | PL7 | Done | `functions/` | FastAPI on uvicorn, pinned in `functions/requirements.txt` |
 
 ## Tracing modes (M)
@@ -77,7 +77,7 @@ Last updated: 29 November 2026.
 | PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. Also checks pinned versions and the WSL setup. |
 | PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is pinned. |
 | PF8 | Not started | `experiments/README.md` | Documented, not automated |
-| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. Span counts wait for CL5 and SC6. |
+| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. Span counts wait for CL5 and SC6. |
 | PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). The final choice is made at integration. |
 
 ## KPIs (K) and experiments (E), WS-experiments

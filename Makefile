@@ -20,7 +20,7 @@ up: check-tools ## Create the cluster with Knative Serving and Jaeger
 	deploy/cluster/up.sh core
 
 .PHONY: up-kafka
-up-kafka: check-tools ## Create the cluster with Knative, Jaeger and Kafka, without monitoring
+up-kafka: check-tools ## Create the cluster with Knative, Jaeger, Kafka and PostgreSQL, without monitoring
 	deploy/cluster/up.sh kafka
 
 .PHONY: up-full
@@ -48,7 +48,7 @@ deploy-eventing: ## Connect Kafka to order-writer (needs up-kafka or up-full)
 	kubectl apply -f deploy/functions/eventing/kafka-source.yaml
 
 .PHONY: smoke
-smoke: ## Check that spans from both functions reach Jaeger (needs MODE=uds)
+smoke: ## Send an order through the pipeline and check its trace and database row (needs up-kafka and deploy-eventing)
 	python3 scripts/smoke.py
 
 .PHONY: shutdown-test

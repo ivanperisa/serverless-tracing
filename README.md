@@ -6,25 +6,27 @@ We compare this with standard OpenTelemetry export on latency, trace completenes
 
 The [technical plan](docs/plan.md) is the specification for everything in this repo. [plan-status.md](docs/plan-status.md) shows what is built so far.
 
-**Status:** this is a working base layer. A span travels from a function through the sidecar to Jaeger, and Kafka delivers messages to `order-writer`, but most of the real logic isn't built yet. See [Workstreams](#workstreams).
+**Status:** an order travels from `order-api` through Kafka to `order-writer` and PostgreSQL, and its spans reach Jaeger as one trace in every tracing mode. The sidecar still exports each span as it arrives. Batching and the shutdown flush aren't built yet. See [Workstreams](#workstreams).
 
 ## Quick start
 
-After [setup](#setup), create a cluster, deploy the functions, and check that traces arrive:
+After [setup](#setup), create a cluster, deploy the functions, connect them through Kafka, and check that an order arrives:
 
 ```bash
-make up
+make up-kafka
 make build
 make deploy
+make deploy-eventing
 make smoke
 ```
 
-`make smoke` prints a link to the trace. You can also browse traces in the Jaeger UI at <http://localhost:16686>.
+`make smoke` sends an order and checks that it gives one database row and one trace. It prints a link to the trace. You can also browse traces in the Jaeger UI at <http://localhost:16686>.
 
-To send a request yourself:
+To send an order yourself:
 
 ```bash
-curl -i -X POST -H 'Host: order-api.functions.knative.test' http://localhost:8080/orders
+curl -i -X POST -H 'Host: order-api.functions.knative.test' -H 'Content-Type: application/json' \
+  -d '{"item": "demo", "quantity": 1}' http://localhost:8080/orders
 ```
 
 Run `make down` to delete the cluster, and `make help` to list every command.
@@ -34,10 +36,10 @@ Run `make down` to delete the cluster, and `make help` to list every command.
 | Command | Installs | Docker memory |
 |---|---|---|
 | `make up` | Knative Serving, Jaeger | 4 GB |
-| `make up-kafka` | Above, plus Eventing and Kafka | 4 GB |
-| `make up-full` | Above, plus PostgreSQL, Prometheus and Grafana | 6 GB; unstable at 4 GB |
+| `make up-kafka` | Above, plus Eventing, Kafka and PostgreSQL | 4 GB, measured before PostgreSQL was added |
+| `make up-full` | Above, plus Prometheus and Grafana | 6 GB; unstable at 4 GB |
 
-After `make up-kafka` or `make up-full`, run `make deploy-eventing` to connect Kafka to `order-writer`. With `make up-full`, Grafana is at <http://localhost:3000> (username and password `admin`).
+The pipeline needs `make up-kafka` or `make up-full`. With `make up`, `order-api` answers 503 because there is no Kafka. After `make up-kafka` or `make up-full`, run `make deploy-eventing` to connect Kafka to `order-writer`. With `make up-full`, Grafana is at <http://localhost:3000> (username and password `admin`), and Prometheus also collects the functions' internal timers.
 
 ## Setup
 

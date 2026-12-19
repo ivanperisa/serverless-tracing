@@ -4,6 +4,21 @@ kind: Namespace
 metadata:
   name: data
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: data
+data:
+  orders.sql: |
+    CREATE TABLE orders (
+      order_id   uuid PRIMARY KEY,
+      item       text NOT NULL,
+      quantity   integer NOT NULL,
+      trace_id   text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -45,9 +60,15 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
       volumes:
         - name: data
           emptyDir: {}
+        - name: init
+          configMap:
+            name: postgres-init
 ---
 apiVersion: v1
 kind: Service

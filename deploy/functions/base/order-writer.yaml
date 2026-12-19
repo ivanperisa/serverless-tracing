@@ -24,6 +24,14 @@ spec:
           env:
             - name: SLTRACE_MODE
               value: none
+            - name: PGHOST
+              value: postgres.data.svc.cluster.local
+            - name: PGDATABASE
+              value: orders
+            - name: PGUSER
+              value: orders
+            - name: PGPASSWORD
+              value: orders
           resources:
             requests:
               cpu: 100m
