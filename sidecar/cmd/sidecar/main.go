@@ -2,17 +2,7 @@
 //
 // Requirements: docs/plan.md, section 4.3 (SC1–SC8). Status: docs/plan-status.md.
 //
-// Walking-skeleton version: every span is exported as soon as it arrives.
-//
-// TODO(SC1): read spans into a bounded in-memory buffer.
-// TODO(SC3): export a batch every N spans or T seconds, whichever comes first.
-// TODO(SC4): retry a failed export a few times before dropping it.
-// TODO(SC5): on SIGTERM, keep reading until the socket has been quiet for a
-// short time, then flush the buffer and exit (risk R1).
-// TODO(SC6): count received, exported and dropped spans, through metrics or
-// shutdown logs.
-// TODO(SC8): read batch size, flush interval, buffer capacity and retry policy
-// from environment variables.
+
 package main
 
 import (
@@ -22,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -33,14 +24,38 @@ const (
 	defaultSocketPath = "/var/run/sltrace/spans.sock"
 	defaultEndpoint   = "http://jaeger.observability.svc.cluster.local:4318"
 	maxDatagramSize   = 64 * 1024
+	readPollInterval  = 100 * time.Millisecond
 )
 
+type config struct {
+	batchSize      int
+	flushInterval  time.Duration
+	bufferCapacity int
+	retryAttempts  int
+	retryDelay     time.Duration
+	shutdownQuiet  time.Duration
+}
+
+type counters struct {
+	received int
+	exported int
+	dropped  int
+}
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	ctx, stop := signal.NotifyContext(
+		context.Background(),
+		syscall.SIGTERM,
+		syscall.SIGINT,
+	)
 	defer stop()
 
 	socketPath := getenv("SLTRACE_SOCKET_PATH", defaultSocketPath)
-	exporter, err := otlp.NewExporter(ctx, getenv("SLTRACE_OTLP_ENDPOINT", defaultEndpoint))
+
+	exporter, err := otlp.NewExporter(
+		context.Background(),
+		getenv("SLTRACE_OTLP_ENDPOINT", defaultEndpoint),
+	)
 	if err != nil {
 		slog.Error("sidecar failed", "error", err)
 		os.Exit(1)
@@ -49,7 +64,10 @@ func main() {
 	slog.Info("sidecar starting", "socket", socketPath)
 	runErr := run(ctx, socketPath, exporter)
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
 	defer cancel()
 	if err := exporter.Shutdown(shutdownCtx); err != nil {
 		slog.Warn("exporter shutdown failed", "error", err)
@@ -61,43 +79,256 @@ func main() {
 	slog.Info("sidecar stopped")
 }
 
-// run receives spans until ctx is cancelled.
 func run(ctx context.Context, socketPath string, exporter *otlp.Exporter) error {
-	if err := os.Remove(socketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	cfg := loadConfig()
+	if err := os.Remove(socketPath); err != nil &&
+		!errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: socketPath, Net: "unixgram"})
+	conn, err := net.ListenUnixgram(
+		"unixgram",
+		&net.UnixAddr{Name: socketPath, Net: "unixgram"},
+	)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	// The function container may run as a different user.
+	defer func(conn *net.UnixConn) {
+		err := conn.Close()
+		if err != nil {
+		}
+	}(conn)
 	if err := os.Chmod(socketPath, 0o666); err != nil {
 		return err
 	}
 
-	stopWatching := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stopWatching()
+	slog.Info("sidecar configured",
+		"batch_size", cfg.batchSize,
+		"flush_interval", cfg.flushInterval,
+		"buffer_capacity", cfg.bufferCapacity,
+		"retry_attempts", cfg.retryAttempts,
+		"retry_delay", cfg.retryDelay,
+		"shutdown_quiet", cfg.shutdownQuiet,
+	)
 
-	buf := make([]byte, maxDatagramSize)
+	buffer := make([]span.Span, 0, cfg.bufferCapacity)
+	stats := counters{}
+	datagram := make([]byte, maxDatagramSize)
+	lastFlush := time.Now()
+	shuttingDown := false
+	shutdownFlushed := false
+	shutdownStarted := time.Time{}
+	lastReceived := time.Time{}
+
+	flush := func() {
+		if len(buffer) == 0 {
+			return
+		}
+
+		batch := buffer
+		buffer = make([]span.Span, 0, cfg.bufferCapacity)
+		if err := exportWithRetry(
+			batch,
+			exporter,
+			cfg,
+		); err != nil {
+			stats.dropped += len(batch)
+			slog.Warn("dropping batch after failed exports",
+				"spans", len(batch),
+				"error", err,
+			)
+		} else {
+			stats.exported += len(batch)
+		}
+		lastFlush = time.Now()
+	}
+
+	defer func() {
+		slog.Info("sidecar span counts",
+			"received", stats.received,
+			"exported", stats.exported,
+			"dropped", stats.dropped,
+		)
+	}()
+
 	for {
-		n, err := conn.Read(buf)
+		if ctx.Err() != nil && !shuttingDown {
+			shuttingDown = true
+			shutdownFlushed = false
+			shutdownStarted = time.Now()
+			lastReceived = shutdownStarted
+			slog.Info("shutdown requested; draining socket")
+		}
+		if shuttingDown &&
+			time.Since(lastReceived) >= cfg.shutdownQuiet {
+			if shutdownFlushed {
+				slog.Info("socket drained; shutdown complete",
+					"shutdown_duration", time.Since(shutdownStarted),
+				)
+				return nil
+			}
+			flush()
+			shutdownFlushed = true
+			lastReceived = time.Now()
+			continue
+		}
+
+		if len(buffer) > 0 &&
+			time.Since(lastFlush) >= cfg.flushInterval {
+			flush()
+		}
+
+		if err := conn.SetReadDeadline(
+			time.Now().Add(readPollInterval),
+		); err != nil {
+			return err
+		}
+		n, err := conn.Read(datagram)
+
 		if err != nil {
-			if ctx.Err() != nil {
+			var netErr net.Error
+
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				continue
+			}
+			flush()
+			if shuttingDown {
 				return nil
 			}
 			return err
 		}
 
-		s, err := span.Parse(buf[:n])
+		stats.received++
+		lastReceived = time.Now()
+		if shuttingDown {
+			shutdownFlushed = false
+		}
+		s, err := span.Parse(datagram[:n])
 		if err != nil {
+			stats.dropped++
 			slog.Warn("dropping malformed span", "error", err)
 			continue
 		}
-		if err := exporter.Export(ctx, []span.Span{s}); err != nil {
-			slog.Warn("dropping span after failed export", "error", err)
+		if len(buffer) >= cfg.bufferCapacity {
+			flush()
+		}
+		buffer = append(buffer, s)
+		if len(buffer) >= cfg.batchSize {
+			flush()
 		}
 	}
+}
+
+func exportWithRetry(
+	batch []span.Span,
+	exporter *otlp.Exporter,
+	cfg config,
+) error {
+	var lastErr error
+
+	for attempt := 0; attempt <= cfg.retryAttempts; attempt++ {
+		ctx, cancel := context.WithTimeout(
+			context.Background(),
+			5*time.Second,
+		)
+		err := exporter.Export(ctx, batch)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if attempt < cfg.retryAttempts {
+			slog.Warn("export failed; retrying",
+				"attempt", attempt+1,
+				"max_retries", cfg.retryAttempts,
+				"error", err,
+			)
+			time.Sleep(cfg.retryDelay)
+		}
+	}
+	return lastErr
+}
+
+func loadConfig() config {
+	cfg := config{
+		batchSize:      100,
+		flushInterval:  1 * time.Second,
+		bufferCapacity: 1000,
+		retryAttempts:  3,
+		retryDelay:     100 * time.Millisecond,
+		shutdownQuiet:  250 * time.Millisecond,
+	}
+
+	cfg.batchSize = envInt("SLTRACE_BATCH_SIZE", cfg.batchSize)
+	cfg.bufferCapacity = envInt(
+		"SLTRACE_BUFFER_CAPACITY",
+		cfg.bufferCapacity,
+	)
+	cfg.retryAttempts = envInt(
+		"SLTRACE_RETRY_ATTEMPTS",
+		cfg.retryAttempts,
+	)
+
+	cfg.flushInterval = envDuration(
+		"SLTRACE_FLUSH_INTERVAL",
+		cfg.flushInterval,
+	)
+	cfg.retryDelay = envDuration(
+		"SLTRACE_RETRY_DELAY",
+		cfg.retryDelay,
+	)
+	cfg.shutdownQuiet = envDuration(
+		"SLTRACE_SHUTDOWN_QUIET_PERIOD",
+		cfg.shutdownQuiet,
+	)
+
+	if cfg.batchSize < 1 {
+		cfg.batchSize = 1
+	}
+	if cfg.bufferCapacity < 1 {
+		cfg.bufferCapacity = 1
+	}
+	if cfg.batchSize > cfg.bufferCapacity {
+		cfg.batchSize = cfg.bufferCapacity
+	}
+	if cfg.retryAttempts < 0 {
+		cfg.retryAttempts = 0
+	}
+
+	return cfg
+}
+
+func envInt(key string, fallback int) int {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		slog.Warn("invalid integer environment variable",
+			"key", key,
+			"value", value,
+		)
+		return fallback
+	}
+	return parsed
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed <= 0 {
+		slog.Warn("invalid duration environment variable",
+			"key", key,
+			"value", value,
+		)
+		return fallback
+	}
+	return parsed
 }
 
 func getenv(key, fallback string) string {

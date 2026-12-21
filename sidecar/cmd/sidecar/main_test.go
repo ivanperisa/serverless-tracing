@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,43 +22,82 @@ import (
 const validExample = "../../../contract/examples/valid/full.json"
 
 func TestRunExportsSpansFromSocket(t *testing.T) {
-	requests := make(chan *coltracepb.ExportTraceServiceRequest, 1)
+	t.Setenv("SLTRACE_BATCH_SIZE", "100")
+	t.Setenv("SLTRACE_FLUSH_INTERVAL", "1h")
+	t.Setenv("SLTRACE_SHUTDOWN_QUIET_PERIOD", "50ms")
+
+	requests := make(chan *coltracepb.ExportTraceServiceRequest, 2)
+	releaseFirst := make(chan struct{})
+
+	var blockFirst sync.Once
+	var releaseOnce sync.Once
+
+	release := func() {
+		releaseOnce.Do(func() {
+			close(releaseFirst)
+		})
+	}
+	defer release()
+
 	jaeger := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/traces" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
-		body, _ := io.ReadAll(r.Body)
+
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+			return
+		}
+
 		decoded := &coltracepb.ExportTraceServiceRequest{}
 		if err := proto.Unmarshal(body, decoded); err != nil {
 			t.Errorf("decode request: %v", err)
+			return
 		}
-		w.Header().Set("Content-Type", "application/x-protobuf")
 		requests <- decoded
+		blockFirst.Do(func() {
+			<-releaseFirst
+		})
+		w.Header().Set("Content-Type", "application/x-protobuf")
 	}))
 	defer jaeger.Close()
-
-	// Not t.TempDir: Unix socket paths are limited to about 100 characters.
 	dir, err := os.MkdirTemp("/tmp", "sl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	defer func(path string) {
+		err := os.RemoveAll(path)
+		if err != nil {
+
+		}
+	}(dir)
 	socketPath := filepath.Join(dir, "s.sock")
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
+	defer cancel()
 	exporter, err := otlp.NewExporter(ctx, jaeger.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { done <- run(ctx, socketPath, exporter) }()
+
+	done := make(chan error, 1)
+
+	go func() {
+		done <- run(ctx, socketPath, exporter)
+	}()
 
 	example, err := os.ReadFile(validExample)
 	if err != nil {
 		t.Fatal(err)
 	}
 	conn := dialWhenReady(t, socketPath)
-	defer conn.Close()
+	defer func(conn net.Conn) {
+		err := conn.Close()
+		if err != nil {
+
+		}
+	}(conn)
 	if _, err := conn.Write([]byte("not json")); err != nil {
 		t.Fatal(err)
 	}
@@ -65,30 +105,69 @@ func TestRunExportsSpansFromSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	cancel()
+
+	var firstExport *coltracepb.ExportTraceServiceRequest
+
 	select {
-	case got := <-requests:
-		exported := got.GetResourceSpans()[0].GetScopeSpans()[0].GetSpans()[0]
-		if id := hex.EncodeToString(exported.GetTraceId()); id != "4bf92f3577b34da6a3ce929d0e0e4736" {
-			t.Errorf("unexpected traceId %s", id)
-		}
-		if id := hex.EncodeToString(exported.GetParentSpanId()); id != "00f067aa0ba902b7" {
-			t.Errorf("unexpected parentSpanId %s", id)
-		}
-		if start := exported.GetStartTimeUnixNano(); start != 1793404800010000000 {
-			t.Errorf("unexpected startTimeUnixNano %d", start)
-		}
+	case firstExport = <-requests:
 	case <-time.After(5 * time.Second):
-		t.Fatal("span was not exported")
+		t.Fatal("first span was not exported")
 	}
 
-	cancel()
+	exported := firstExport.GetResourceSpans()[0].
+		GetScopeSpans()[0].GetSpans()[0]
+
+	if id := hex.EncodeToString(exported.GetTraceId()); id !=
+		"4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Errorf("unexpected traceId %s", id)
+	}
+
+	if id := hex.EncodeToString(exported.GetParentSpanId()); id !=
+		"00f067aa0ba902b7" {
+		t.Errorf("unexpected parentSpanId %s", id)
+	}
+
+	if start := exported.GetStartTimeUnixNano(); start !=
+		1793404800010000000 {
+		t.Errorf("unexpected startTimeUnixNano %d", start)
+	}
+
+	if _, err := conn.Write(example); err != nil {
+		t.Fatalf("send span during shutdown: %v", err)
+	}
+
+	release()
+
+	select {
+	case secondExport := <-requests:
+		spans := secondExport.GetResourceSpans()[0].
+			GetScopeSpans()[0].GetSpans()
+
+		if len(spans) != 1 {
+			t.Errorf("expected 1 span in second export, got %d", len(spans))
+		}
+
+	case <-time.After(5 * time.Second):
+		t.Fatal("span received during shutdown was not exported")
+	}
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Errorf("run returned error: %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("run did not stop after cancel")
+		t.Fatal("run did not stop after shutdown")
+	}
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer shutdownCancel()
+
+	if err := exporter.Shutdown(shutdownCtx); err != nil {
+		t.Errorf("exporter shutdown failed: %v", err)
 	}
 }
 
