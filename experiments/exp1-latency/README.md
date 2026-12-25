@@ -7,7 +7,7 @@ Plan: [E1](../../docs/plan.md#e1-in-function-overhead-and-http-response-latency-
 **Workload:** constant-rate `POST /orders` to `order-api`, 10–50 req/s, for 5 minutes. Discard a warm-up period, and repeat each mode several times so that the variation between runs can be reported.
 
 ```bash
-RATE=50 k6 run experiments/exp1-latency/load.js
+python3 experiments/exp1-latency/run_e1.py --rates 10,30,50 --runs 3
 ```
 
 **Measure:**
@@ -15,7 +15,7 @@ RATE=50 k6 run experiments/exp1-latency/load.js
 | Metric | Source | Used for |
 |---|---|---|
 | UDS send time | Tracing client (CL7) | K1 |
-| Execution duration of `order-api` and `order-writer` | Internal timers in the functions (PL6) | K1, K4 |
+| Execution duration of `order-api` and `order-writer` | Internal timers in the functions (PL6), read from each pod before, during and after the run | K1, K4 |
 | HTTP response latency at p50, p90 and p95 | k6 | K3 |
 | Throughput and error rate | k6 | Shows the gains don't come at the cost of request processing |
 
@@ -25,4 +25,9 @@ RATE=50 k6 run experiments/exp1-latency/load.js
 - **K3:** the reduction in `order-api` response latency of `uds` compared with `otel-sync`, valid only if `none` responds in under 50 ms. The target is at least 10 %. Against `otel-batch`, the target is comparable latency.
 - **K4:** overhead is a mode's execution duration minus that of `none`. The target is that `uds` removes at least 50 % of `otel-sync`'s overhead.
 
-**Still to decide:** the warm-up length, the number of repetitions, and whether to set `min-scale`. See the [experiments README](../README.md#still-to-decide).
+**Choices:**
+
+- **Cold starts:** `min-scale` is 1 for every mode, and a 1-minute warm-up is discarded before each run.
+- **Repetitions:** 3, with the modes in rotating order.
+- **K1:** the result is the sum of both functions' overhead, which is stricter than one function alone. The client benchmark (`client/bench/send_path.py`, CL7) gives the send time itself.
+- **Timers:** the runner reads them directly from the pods, so E1 runs without Prometheus on the same laptop. They give exact means, not percentiles. A warning appears if they cover less than 99 % of the orders.

@@ -1,80 +1,72 @@
 # Experiments
 
-Each experiment evaluates one research question. The experiments use the order-processing application deployed on the local Kubernetes cluster.
+Each experiment answers one research question. The [plan](../docs/plan.md#10-experiments-e) specifies them, and the README of each one describes its protocol.
 
-The protocols below describe the workloads, configurations and measurements specified in the proposal. The k6 scripts are starting points and may contain implementation-specific adjustments.
+| Experiment | Question | Modes | KPIs | Cluster |
+|---|---|---|---|---|
+| [E1: latency](exp1-latency/) | RQ1 | `none`, `otel-sync`, `otel-batch`, `uds` | K1, K3, K4 | `make up-kafka` |
+| [E2: scale-to-zero](exp2-scale-zero/) | RQ2 | `otel-sync`, `otel-batch`, `uds` | K2 | `make up-kafka` |
+| [E3: resources](exp3-resources/) | RQ3 | `none`, `otel-sync`, `otel-batch`, `uds` | K5, K6, K7 | `make up-full` |
 
-| Experiment | Research question | Configurations | Main KPIs |
-|---|---|---|---|
-| [E1: latency](exp1-latency/) | RQ1 – Latency | `none`, `otel-sync`, `uds` | In-function overhead below 3 ms; at least 10% lower response latency on sub-50 ms workloads |
-| [E2: scale-to-zero](exp2-scale-zero/) | RQ2 – Trace Completeness | `otel-sync`, `uds` | At least 95% of expected spans captured during graceful scale-to-zero |
-| [E3: resources](exp3-resources/) | RQ3 – Resource Trade-off | `none`, `otel-sync`, `uds` | Sidecar RSS below 40 MB; resource consumption and cost compared with the untraced baseline |
+## Running
 
-## Running an experiment
-
-Deploy the required configuration and run the corresponding k6 script. For example:
+Set up the cluster once. The runners deploy the modes themselves, so `make deploy` is only needed for `make smoke`.
 
 ```bash
-make deploy MODE=uds
-k6 run --summary-export experiments/results/exp1-uds-run1.json experiments/exp1-latency/load.js
+make up-full && make build && make deploy && make deploy-eventing && make smoke
 ```
 
-Create `experiments/results/` before running experiments. It is ignored by git, so copy the results used in the report to shared storage.
+Then run an experiment and the analysis. `python3 <runner> --help` lists every setting.
 
-Use this file naming format:
-
-```text
-<experiment>-<mode>-run<number>.json
+```bash
+python3 experiments/exp1-latency/run_e1.py
+python3 experiments/exp2-scale-zero/run_e2.py
+python3 experiments/exp3-resources/run_e3.py
+python3 experiments/analysis/analyze.py
 ```
 
-For every final run, record the commit, machine, Docker memory limit and date.
+Try a short version first:
 
-## Experiment overview
+```bash
+python3 experiments/exp1-latency/run_e1.py --runs 1 --rates 10 --duration 30s --warmup 15s
+python3 experiments/exp2-scale-zero/run_e2.py --runs 1 --requests 20 --cases scale-to-zero
+python3 experiments/exp3-resources/run_e3.py --runs 1 --rates 5,10 --step-duration 1m --warmup 30s
+```
 
-### E1 – In-Function Overhead and End-to-End Latency
+With the default settings, the load alone takes about 3.6 hours in E1 and 2.6 hours in E3. Redeploying and waiting for pods to stop comes on top. E2 spends nearly all its time waiting for pods to stop, several minutes per run, with 18 runs.
 
-Compare three configurations:
+If the Knative gateway isn't at `http://localhost:8080`, for example because you use a port-forward, pass `--gateway`. The runners ask Knative for the host name of `order-api`.
 
-- `none`: functions without distributed tracing (baseline)
-- `otel-sync`: synchronous OpenTelemetry HTTP export to Jaeger
-- `uds`: local Unix domain socket communication with the helper sidecar
+The unit tests need no cluster:
 
-Use k6 to send constant-rate HTTP POST requests to `order-api` at 10–50 requests per second for 5 minutes.
+```bash
+client/.venv/bin/pytest experiments/tests
+```
 
-Measure:
-- Function execution duration using internal timers
-- End-to-end response latency (p50, p90 and p95) using k6
+## What the runners do
 
-Evaluate the in-function overhead and response latency reduction relative to synchronous tracing and the untraced baseline.
+- **Same settings for every mode.** A runner writes a Kustomize layer on top of a mode's overlay, and keeps it in the result directory. It adds the same `min-scale` and `max-scale` to every mode (PF10, R5). E1 and E3 use `min-scale` 1, and E2 uses 0.
+- **No leftovers.** A run starts once the previous revision's pods are gone, and all its earlier orders are in PostgreSQL. E1 and E3 also restart Jaeger before each run, because it keeps every trace in memory and has a 512 MiB limit.
+- **Rotating order.** Each repetition runs every mode once and starts with a different one, so a laptop that heats up doesn't favour a mode (R5).
+- **Checks.** A run that isn't comparable, for example because requests failed or Jaeger restarted, gets a warning in its result file. The analysis lists those runs first.
 
-### E2 – Trace Completeness During Scale-to-Zero
+## Results
 
-Compare synchronous in-function export with the signal-handling Go sidecar.
+Every execution creates `experiments/results/<experiment>-<date>-<time>/`, which git ignores. Copy the results used in the report to shared storage.
 
-Inject a brief burst of requests using k6, stop all traffic and allow Knative Serving to scale the pods down to zero replicas.
+| File | Content |
+|---|---|
+| `metadata.json` | Settings, commit, uncommitted changes, machine, Docker memory and date (PF8) |
+| `<mode>-…-run<number>.json` | The result of one run, read by the analysis |
+| `…-k6.json` | k6's own summary |
+| `deploy-…/kustomization.yaml` | What was deployed |
 
-Measure:
-- Successful HTTP requests reported by k6
-- Complete, unbroken traces stored in Jaeger
+Commit before a final run, and run `make build` after changing code. Each result also records the IDs of the images that ran.
 
-Calculate the trace delivery rate and data loss percentage.
+## Still to decide
 
-### E3 – Resource Consumption and Pod Footprint
-
-Use a sustained, stepped workload ranging from 10 to 100 concurrent requests.
-
-Measure using Prometheus and Grafana:
-- Go sidecar memory footprint (RSS)
-- Go sidecar CPU utilization
-- Knative pod replica counts over time
-
-Compare resource consumption across configurations to evaluate whether the latency improvements justify the additional sidecar footprint.
-
-## Main project targets
-
-- UDS in-function execution overhead below 3 ms
-- Sidecar memory usage below 40 MB RSS
-- At least 95% trace completeness during graceful scale-to-zero
-- At least 10% lower end-to-end response latency on sub-50 ms workloads
-- Baseline request throughput maintained
-- Total execution cost inflation limited to 5% compared with the untraced baseline
+| Choice | Current default | Where it matters |
+|---|---|---|
+| Reference machine (R5) | – | All |
+| Cap on pods (R6) | No cap, set one with `--max-scale` | Laptop memory in E2 and E3 |
+| Sidecar settings for E2's pending case (SC8) | – | Set them with `--uds-pending-env` once the sidecar has them |

@@ -1,0 +1,111 @@
+"""Run with: client/.venv/bin/pytest experiments/tests"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+EXPERIMENTS = Path(__file__).resolve().parents[1]
+sys.path[:0] = [
+    str(EXPERIMENTS),
+    str(EXPERIMENTS.parent / "scripts"),
+    *(str(EXPERIMENTS / name) for name in ("exp1-latency", "exp2-scale-zero", "exp3-resources")),
+    str(EXPERIMENTS / "analysis"),
+]
+
+import analyze  # noqa: E402
+import common  # noqa: E402
+import run_e1  # noqa: E402
+import run_e2  # noqa: E402
+import run_e3  # noqa: E402
+
+ALL_SPANS = list(run_e2.EXPECTED_SPANS)
+
+
+@pytest.mark.parametrize(("text", "seconds"), [("90s", 90), ("2m", 120), ("1m30s", 90)])
+def test_parse_seconds(text, seconds):
+    assert common.parse_seconds(text) == seconds
+
+
+@pytest.mark.parametrize("text", ["", "5", "1.5m", "2m x"])
+def test_parse_seconds_rejects_other_text(text):
+    with pytest.raises(ValueError):
+        common.parse_seconds(text)
+
+
+def test_every_mode_takes_every_position():
+    orders = [common.mode_order(common.MODES, repetition) for repetition in range(1, 5)]
+    for position in range(4):
+        assert {order[position] for order in orders} == set(common.MODES)
+
+
+def test_timer_means_cover_pods_that_start_or_stop_during_the_run():
+    metrics = (
+        "# HELP sltrace_execution_seconds x\n"
+        'sltrace_execution_seconds_bucket{{function="order-api",le="0.001"}} 1.0\n'
+        'sltrace_execution_seconds_count{{function="order-api"}} {count}\n'
+        'sltrace_execution_seconds_sum{{function="order-api"}} {sum}\n'
+    )
+    before = {"old": run_e1.parse_timers(metrics.format(count=100.0, sum=5.0))}
+    after = {
+        "old": run_e1.parse_timers(metrics.format(count=110.0, sum=5.02)),
+        "new": run_e1.parse_timers(metrics.format(count=10.0, sum=0.02)),
+    }
+    result = run_e1.timer_means(before, after)
+    assert result["order-api"]["count"] == 20
+    assert result["order-api"]["mean_ms"] == pytest.approx(2)
+    assert result["order-writer"] == {"mean_ms": None, "count": 0}
+
+
+def test_completeness_counts_each_expected_span_once():
+    orders = [{"trace_id": name} for name in ("complete", "duplicate", "partial", "lost")]
+    result = run_e2.completeness(
+        orders,
+        {
+            "complete": ALL_SPANS,
+            # A redelivered order sends its spans again, which must not hide a missing one.
+            "duplicate": [*ALL_SPANS[:3], ALL_SPANS[2]],
+            "partial": ALL_SPANS[:2],
+            "lost": [],
+        },
+    )
+    assert result["expected_spans"] == 16
+    assert result["received_spans"] == 4 + 3 + 2
+    assert result["complete_traces"] == 1
+    assert result["request_completeness"] == 0.25
+    assert result["duplicate_or_unexpected_spans"] == 1
+    assert result["missing_by_span"][ALL_SPANS[3]] == 3
+
+
+def test_step_windows_leave_out_the_ramps():
+    assert run_e3.step_windows(100, [10, 20], 10, 60) == [
+        {"rate": 10, "start": 110, "end": 170},
+        {"rate": 20, "start": 180, "end": 240},
+    ]
+
+
+def test_latency_kpis():
+    def run(api, writer, p95):
+        return {
+            "execution": {"order-api": {"mean_ms": api}, "order-writer": {"mean_ms": writer}},
+            "load": {"response_ms": {"p95": p95}},
+        }
+
+    modes = {"none": run(1, 2, 5), "otel-sync": run(11, 12, 20), "uds": run(1.5, 2.5, 6)}
+    assert analyze.k1(modes) == pytest.approx(1)
+    assert analyze.k3(modes, "otel-sync", "p95") == pytest.approx(70)
+    assert analyze.k4(modes, "order-api") == pytest.approx(95)
+
+
+def test_k7_integrates_function_and_sidecar_memory():
+    def series(container, gigabytes):
+        values = [[second, str(gigabytes * 1e9)] for second in (0, 5, 10)]
+        return {"metric": {"container": container}, "values": values}
+
+    run = {
+        "prometheus": {
+            "memory_bytes": [series("function", 2), series("sidecar", 1), series("queue-proxy", 9)]
+        },
+        "load": {"accepted": 1000},
+    }
+    assert analyze.k7(run, "function", "sidecar") == pytest.approx(3000)

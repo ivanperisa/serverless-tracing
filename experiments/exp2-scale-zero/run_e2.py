@@ -1,432 +1,280 @@
+"""Experiment 2 (plan E2): which spans reach Jaeger when Knative stops the pods."""
+
 import argparse
 import json
-import re
-import shutil
 import subprocess
+import sys
+import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from collections import Counter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [
+    str(Path(__file__).resolve().parents[1]),
+    str(Path(__file__).resolve().parents[2] / "scripts"),
+]
 
-LOAD_SCRIPT = ROOT / "experiments" / "exp2-scale-zero" / "burst.js"
-RESULTS_DIR = ROOT / "experiments" / "results"
-OVERLAYS_DIR = ROOT / "deploy" / "functions" / "overlays"
+import common  # noqa: E402
+from smoke import EXPECTED_SPANS  # noqa: E402
 
-ALL_MODES = ["otel-sync", "otel-batch", "uds"]
-SERVICES = ["order-api", "order-writer"]
-
-TARGET = "http://localhost:18080/orders"
-JAEGER_URL = "http://localhost:16686"
-
-TRACE_ID_PATTERN = re.compile(r"E2_TRACE_ID=([0-9a-f]{32})")
+LOAD_SCRIPT = Path(__file__).with_name("burst.js")
+TRACED_MODES = ["otel-sync", "otel-batch", "uds"]
+CASES = ["scale-to-zero", "pending"]
 
 
-def run_command(command):
-    print(f"\n$ {' '.join(map(str, command))}", flush=True)
-    return subprocess.run(
-        command,
-        cwd=ROOT,
-        check=True,
-        text=True,
+def pending_env(mode, delay_seconds, uds_pending_env):
+    """Return the function's and the sidecar's settings that keep spans in memory (R3)."""
+    if mode == "otel-batch":
+        return [("OTEL_BSP_SCHEDULE_DELAY", str(delay_seconds * 1000))], []
+    if mode == "uds":
+        return [], uds_pending_env
+    return [], []  # otel-sync never holds a finished span.
+
+
+def jaeger_span_names(jaeger, trace_id):
+    """Return the names of a trace's spans, or an empty list if Jaeger doesn't have it."""
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(f"{jaeger}/api/traces/{trace_id}", timeout=15) as response:
+                traces = json.load(response)["data"]
+            return [span["operationName"] for trace in traces for span in trace["spans"]]
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return []
+            problem = error
+        except OSError as error:
+            problem = error
+        time.sleep(2 * attempt)
+    # An unreachable Jaeger must not look like lost spans.
+    raise common.ExperimentError(f"Jaeger doesn't answer at {jaeger}: {problem}")
+
+
+def completeness(orders, spans_by_trace):
+    """Compare each accepted order's spans with the expected ones, counting each span once (R7)."""
+    missing = Counter()
+    complete = unexpected = 0
+    incomplete_orders = []
+    for order in orders:
+        received = Counter(spans_by_trace.get(order["trace_id"], []))
+        lost = [name for name in EXPECTED_SPANS if name not in received]
+        unexpected += sum(received.values()) - (len(EXPECTED_SPANS) - len(lost))
+        missing.update(lost)
+        if lost:
+            incomplete_orders.append({**order, "missing": lost})
+        else:
+            complete += 1
+    expected = len(orders) * len(EXPECTED_SPANS)
+    received_total = expected - missing.total()
+    return {
+        "expected_spans": expected,
+        "received_spans": received_total,
+        "span_delivery_rate": received_total / expected if expected else None,
+        "complete_traces": complete,
+        "request_completeness": complete / len(orders) if orders else None,
+        "missing_by_span": dict(missing),
+        "duplicate_or_unexpected_spans": unexpected,
+        "incomplete_orders": incomplete_orders,
+    }
+
+
+class LogFollower:
+    """Saves the containers' logs until they stop, for SC6's counts and for export errors."""
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.processes = {}
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def _follow_new_containers(self):
+        for pod in common.function_pods():
+            for status in pod.get("status", {}).get("containerStatuses", []):
+                key = (pod["metadata"]["name"], status["name"])
+                started = "running" in status.get("state", {})
+                if status["name"] == "queue-proxy" or not started or key in self.processes:
+                    continue
+                with (self.directory / f"{key[0]}-{key[1]}.log").open("wb") as file:
+                    self.processes[key] = subprocess.Popen(
+                        ["kubectl", "logs", "-f", "-n", common.NAMESPACE, key[0], "-c", key[1]],
+                        stdout=file,
+                        stderr=subprocess.DEVNULL,
+                    )
+
+    def _loop(self):
+        while not self._stop.wait(2):
+            try:
+                self._follow_new_containers()
+            except common.ExperimentError as error:
+                print(f"WARNING: couldn't follow the logs: {error}", flush=True)
+
+    def __enter__(self):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._stop.set()
+        self._thread.join()
+        for process in self.processes.values():
+            process.terminate()
+
+
+def stop_pods(timeout):
+    """Delete every function pod, which sends SIGTERM after the queue-proxy has drained (R1)."""
+    names = {pod["metadata"]["name"] for pod in common.function_pods()}
+    if not names:
+        raise common.ExperimentError("No pod left to stop: it scaled down by itself already")
+    common.run(
+        ["kubectl", "delete", "pods", "-n", common.NAMESPACE, "--wait=false", *sorted(names)]
     )
+    common.poll(
+        "the deleted pods stop",
+        lambda: not names & {pod["metadata"]["name"] for pod in common.function_pods()},
+        timeout,
+        interval=3,
+    )
+    return len(names)
 
 
-def check_tools():
-    missing = [
-        tool for tool in ["kubectl", "k6"]
-        if shutil.which(tool) is None
-    ]
-    if missing:
-        raise RuntimeError(
-            f"Missing required tools: {', '.join(missing)}"
+def measure(args, host, case, mode, repetition, directory):
+    name = f"{case}-{mode}-run{repetition}"
+    tag = f"{directory.name}-{name}"
+    print(f"\n--- {name}", flush=True)
+    common.wait_for_scale_to_zero(args.scale_down_timeout)
+    jaeger = common.jaeger_state()
+
+    with LogFollower(directory / f"{name}-logs"):
+        requests_file = directory / f"{name}-requests.jsonl"
+        common.run_k6(
+            LOAD_SCRIPT,
+            {
+                "REQUESTS": args.requests,
+                "VUS": args.vus,
+                "TARGET": f"{args.gateway}/orders",
+                "HOST": host,
+                "TAG": tag,
+            },
+            directory / f"{name}-k6.json",
+            requests_file,
+        )
+        lines = requests_file.read_text(encoding="utf-8").splitlines()
+        requests = [json.loads(line) for line in lines if line]
+        orders = [request for request in requests if request["accepted"]]
+        if not orders:
+            raise common.ExperimentError("order-api accepted no order")
+        if any(not order["trace_id"] for order in orders):
+            raise common.ExperimentError("order-api returned an order without a trace ID")
+
+        accepted_ids = {order["order_id"] for order in orders}
+        common.poll(
+            f"{len(orders)} orders reach PostgreSQL",
+            lambda: accepted_ids <= common.stored_orders(tag),
+            args.drain_timeout,
         )
 
+        def query_jaeger():
+            traces = {order["trace_id"] for order in orders}
+            return {trace: jaeger_span_names(args.jaeger, trace) for trace in traces}
 
-def deploy(mode):
-    print(f"\n{'=' * 60}")
-    print(f"Deploying mode: {mode}")
-    print(f"{'=' * 60}")
+        images = common.image_ids()
+        before_stop = stopped = None
+        if case == "pending":
+            # Shows whether spans really were pending when the pods were stopped.
+            before_stop = completeness(orders, query_jaeger())["received_spans"]
+            stopped = stop_pods(args.scale_down_timeout)
+        else:
+            common.wait_for_scale_to_zero(args.scale_down_timeout)
 
-    overlay = OVERLAYS_DIR / mode
-    if not overlay.is_dir():
-        raise FileNotFoundError(f"Overlay not found: {overlay}")
+    # The pods that held this run's spans are gone, so only Jaeger can still be busy with them.
+    print(f"Waiting {args.query_margin}s before querying Jaeger...", flush=True)
+    time.sleep(args.query_margin)
+    result = completeness(orders, query_jaeger())
 
-    run_command(["kubectl", "apply", "-k", str(overlay)])
-
-    # Remove min-scale so Knative can scale the services to zero.
-    annotation = "autoscaling.knative.dev/min-scale"
-
-    for service in SERVICES:
-        patch = {
-            "spec": {
-                "template": {
-                    "metadata": {
-                        "annotations": {
-                            annotation: None
-                        }
-                    }
-                }
-            }
-        }
-
-        run_command([
-            "kubectl", "patch", "ksvc", service,
-            "-n", "functions",
-            "--type=merge",
-            "-p", json.dumps(patch),
-        ])
-
-    run_command([
-        "kubectl", "wait", "ksvc",
-        "--all",
-        "-n", "functions",
-        "--for=condition=Ready",
-        "--timeout=180s",
-    ])
-
-
-def start_jaeger_port_forward():
-    command = [
-        "kubectl", "port-forward",
-        "-n", "observability",
-        "svc/jaeger",
-        "16686:16686",
-    ]
-
-    print(f"\n$ {' '.join(command)}")
-
-    process = subprocess.Popen(
-        command,
-        cwd=ROOT,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    warnings = []
+    if len(orders) < len(requests):
+        warnings.append(f"{len(requests) - len(orders)} of {len(requests)} requests failed")
+    if common.jaeger_state() != jaeger:
+        warnings.append("Jaeger restarted during the run and lost its traces")
+    if case == "pending" and mode != "otel-sync" and before_stop == result["expected_spans"]:
+        warnings.append("no span was pending when the pods stopped, so this run doesn't test loss")
+    common.write_json(
+        directory / f"{name}.json",
+        {
+            "experiment": "e2",
+            "case": case,
+            "mode": mode,
+            "run": repetition,
+            "requests": len(requests),
+            "accepted": len(orders),
+            "received_before_stop": before_stop,
+            "stopped_pods": stopped,
+            **result,
+            "images": images,
+            "warnings": warnings,
+        },
     )
-
-    deadline = time.time() + 30
-
-    while time.time() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError("Jaeger port-forward exited unexpectedly.")
-
-        try:
-            urllib.request.urlopen(
-                f"{JAEGER_URL}/api/services",
-                timeout=2,
-            ).close()
-            print("Jaeger is reachable at", JAEGER_URL)
-            return process
-        except (urllib.error.URLError, TimeoutError, OSError):
-            time.sleep(1)
-
-    process.terminate()
-    raise TimeoutError("Jaeger port-forward did not become ready.")
-
-
-def run_k6(requests, vus, run_id, summary_file, log_file):
-    command = [
-        "k6", "run",
-        "-e", f"REQUESTS={requests}",
-        "-e", f"VUS={vus}",
-        "-e", f"TARGET={TARGET}",
-        "-e", f"RUN_ID={run_id}",
-        "--summary-export", str(summary_file),
-        str(LOAD_SCRIPT),
-    ]
-
-    print(f"\n$ {' '.join(map(str, command))}")
-
-    result = subprocess.run(
-        command,
-        cwd=ROOT,
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+    print(
+        f"Spans {result['span_delivery_rate']:.2%}, "
+        f"complete traces {result['request_completeness']:.2%}, missing {result['missing_by_span']}"
     )
-
-    print(result.stdout)
-
-    records = []
-
-    for line in result.stdout.splitlines():
-        if line.startswith("E2_RESULT="):
-            records.append(
-                json.loads(line[len("E2_RESULT="):])
-            )
-
-    log_file.write_text(result.stdout, encoding="utf-8")
-
-    records_file = log_file.with_suffix(".jsonl")
-    records_file.write_text(
-        "".join(json.dumps(record) + "\n" for record in records),
-        encoding="utf-8",
-    )
-
-    summary = json.loads(summary_file.read_text(encoding="utf-8"))
-
-    accepted_requests = sum(
-        record["accepted"] for record in records
-    )
-
-    trace_ids = sorted({
-        record["trace_id"]
-        for record in records
-        if record["trace_id"]
-    })
-
-    return {
-        "total_requests": len(records),
-        "successful_requests": accepted_requests,
-        "requests_without_trace_id": sum(
-            record["accepted"] and not record["trace_id"]
-            for record in records
-        ),
-        "trace_ids": trace_ids,
-        "records_file": str(records_file.relative_to(ROOT)),
-        "k6_summary": summary,
-    }
+    for warning in warnings:
+        print(f"WARNING: {warning}", flush=True)
 
 
-def pods_exist(service):
-    result = subprocess.run(
-        [
-            "kubectl", "get", "pods",
-            "-n", "functions",
-            "-l", f"serving.knative.dev/service={service}",
-            "-o", "json",
-        ],
-        cwd=ROOT,
-        check=True,
-        text=True,
-        capture_output=True,
-    )
-
-    pods = json.loads(result.stdout).get("items", [])
-    return len(pods) > 0
-
-
-def wait_for_scale_zero(timeout):
-    print("\nWaiting for order-api and order-writer to scale to zero...")
-
-    deadline = time.time() + timeout
-
-    while time.time() < deadline:
-        active = [
-            service for service in SERVICES
-            if pods_exist(service)
-        ]
-
-        if not active:
-            print("Both services have scaled to zero.")
-            return
-
-        print(f"Still running: {', '.join(active)}")
-        time.sleep(5)
-
-    raise TimeoutError(
-        f"Services did not scale to zero within {timeout}s."
-    )
-
-
-
-def query_trace(trace_id):
-    url = f"{JAEGER_URL}/api/v3/traces/{trace_id}"
-
-    try:
-        with urllib.request.urlopen(url, timeout=10) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return 0
-        raise
-
-    total_spans = 0
-
-    for resource in result.get("resourceSpans", []):
-        for scope in resource.get("scopeSpans", []):
-            total_spans += len(scope.get("spans", []))
-
-    return total_spans
-
-
-def analyse_traces(trace_ids, successful_requests, expected_spans):
-    trace_results = []
-
-    for trace_id in trace_ids:
-        span_count = query_trace(trace_id)
-
-        trace_results.append({
-            "trace_id": trace_id,
-            "spans_received": span_count,
-            "complete": span_count >= expected_spans,
-        })
-
-    total_spans = sum(
-        item["spans_received"] for item in trace_results
-    )
-
-    expected_total_spans = successful_requests * expected_spans
-
-    complete_traces = sum(
-        item["complete"] for item in trace_results
-    )
-
-    span_delivery_rate = (
-        total_spans / expected_total_spans
-        if expected_total_spans else 0
-    )
-
-    request_completeness = (
-        complete_traces / successful_requests
-        if successful_requests else 0
-    )
-
-    return {
-        "expected_spans": expected_total_spans,
-        "received_spans": total_spans,
-        "complete_traces": complete_traces,
-        "span_delivery_rate": span_delivery_rate,
-        "request_completeness": request_completeness,
-        "traces": trace_results,
-    }
-
-
-def run_experiment(args):
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-
-    experiment_id = datetime.now().strftime("%Y%m%d-%H%M%S")
-    port_forward = start_jaeger_port_forward()
-
-    try:
-        for mode in args.modes:
-            deploy(mode)
-
-            for run_number in range(1, args.runs + 1):
-                run_id = f"{experiment_id}-{mode}-{run_number}"
-
-                print(f"\n--- {mode}: run {run_number}/{args.runs} ---")
-
-                summary_file = (
-                    RESULTS_DIR / f"exp2-{run_id}-k6.json"
-                )
-                log_file = (
-                    RESULTS_DIR / f"exp2-{run_id}.log"
-                )
-                result_file = (
-                    RESULTS_DIR / f"exp2-{run_id}.json"
-                )
-
-                load_result = run_k6(
-                    args.requests,
-                    args.vus,
-                    run_id,
-                    summary_file,
-                    log_file,
-                )
-
-                print(
-                    f"\nAccepted requests: "
-                    f"{load_result['successful_requests']}"
-                )
-                print(
-                    f"Trace IDs captured: "
-                    f"{len(load_result['trace_ids'])}"
-                )
-
-                wait_for_scale_zero(args.scale_down_timeout)
-
-                print(
-                    f"\nWaiting {args.query_margin}s "
-                    "before querying Jaeger..."
-                )
-                time.sleep(args.query_margin)
-
-                trace_result = analyse_traces(
-                    load_result["trace_ids"],
-                    load_result["successful_requests"],
-                    args.expected_spans_per_order,
-                )
-
-                result = {
-                    "experiment": "E2",
-                    "mode": mode,
-                    "run": run_number,
-                    "timestamp": datetime.now().isoformat(),
-                    "configuration": {
-                        "requests": args.requests,
-                        "vus": args.vus,
-                        "expected_spans_per_order":
-                            args.expected_spans_per_order,
-                        "scale_down_timeout": args.scale_down_timeout,
-                        "query_margin": args.query_margin,
-                    },
-                    **load_result,
-                    **trace_result,
-                }
-
-                result_file.write_text(
-                    json.dumps(result, indent=2),
-                    encoding="utf-8",
-                )
-
-                print(f"\nResults saved: {result_file}")
-                print(
-                    f"Span delivery rate: "
-                    f"{trace_result['span_delivery_rate']:.2%}"
-                )
-                print(
-                    f"Request completeness: "
-                    f"{trace_result['request_completeness']:.2%}"
-                )
-
-    finally:
-        port_forward.terminate()
-        port_forward.wait(timeout=10)
-
-    print("\nE2 experiment completed.")
+def experiment(args):
+    if "pending" in args.cases and "uds" in args.modes and not args.uds_pending_env:
+        print(
+            "WARNING: without --uds-pending-env, the sidecar keeps its normal flush interval in "
+            "the pending case, so uds is tested less strictly than otel-batch."
+        )
+    directory = common.new_experiment("e2", vars(args))
+    common.restart_jaeger()
+    for repetition in range(1, args.runs + 1):
+        for case in args.cases:
+            for mode in common.mode_order(args.modes, repetition):
+                function_env, sidecar_env = [], []
+                if case == "pending":
+                    function_env, sidecar_env = pending_env(
+                        mode, args.pending_delay, args.uds_pending_env
+                    )
+                overlay = directory / f"deploy-{case}-{mode}"
+                common.deploy(mode, overlay, 0, args.max_scale, function_env, sidecar_env)
+                host = common.order_api_host()
+                common.check_pipeline(args.gateway, host, mode)
+                measure(args, host, case, mode, repetition, directory)
+    print(f"\nE2 finished. Next: python3 experiments/analysis/analyze.py {directory}")
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Run Experiment 2: trace completeness during scale-to-zero."
-    )
-
+    parser = argparse.ArgumentParser(description=__doc__)
+    common.add_common_arguments(parser, TRACED_MODES)
+    parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+    parser.add_argument("--requests", type=common.positive_int, default=200)
+    parser.add_argument("--vus", type=common.positive_int, default=20)
+    parser.add_argument("--jaeger", default="http://localhost:16686")
     parser.add_argument(
-        "--modes",
+        "--pending-delay",
+        type=common.positive_int,
+        default=300,
+        help="otel-batch's export delay in the pending case, in seconds",
+    )
+    parser.add_argument(
+        "--uds-pending-env",
+        type=common.env_pair,
         nargs="+",
-        choices=ALL_MODES,
-        default=ALL_MODES,
+        default=[],
+        metavar="NAME=VALUE",
+        help="sidecar settings that give the same delay in the pending case (SC8)",
     )
-    parser.add_argument("--requests", type=int, default=200)
-    parser.add_argument("--vus", type=int, default=20)
-    parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--scale-down-timeout", type=int, default=180)
-    parser.add_argument("--query-margin", type=int, default=30)
+    parser.add_argument("--query-margin", type=int, default=30, help="seconds")
+    parser.add_argument("--drain-timeout", type=common.positive_int, default=300, help="seconds")
     parser.add_argument(
-        "--expected-spans-per-order",
-        type=int,
-        default=2,
-        help="Provisional: one span from each function.",
+        "--scale-down-timeout", type=common.positive_int, default=600, help="seconds"
     )
-
-    args = parser.parse_args()
-
-    if min(
-        args.requests,
-        args.vus,
-        args.runs,
-        args.scale_down_timeout,
-        args.expected_spans_per_order,
-    ) <= 0 or args.query_margin < 0:
-        parser.error("Counts and timeouts must be positive; query margin may be zero.")
-
-    return args
+    return parser.parse_args()
 
 
 if __name__ == "__main__":
-    args = parse_args()
-    check_tools()
-    run_experiment(args)
+    common.main(experiment, parse_args())

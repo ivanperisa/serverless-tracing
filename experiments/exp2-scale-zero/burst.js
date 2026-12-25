@@ -1,14 +1,7 @@
-
-// A short burst on order-api, after which the pods should scale to zero.
-// Set REQUESTS, VUS, TARGET and RUN_ID to override.
-
+// Experiment 2 (plan E2): a short burst on order-api, after which the pods stop.
+// Set REQUESTS, VUS, TARGET, HOST and TAG to override.
 import http from 'k6/http';
 import { check } from 'k6';
-import { Counter } from 'k6/metrics';
-
-const acceptedRequests = new Counter('accepted_requests');
-const validTraceIds = new Counter('valid_trace_ids');
-const missingTraceIds = new Counter('missing_trace_ids');
 
 export const options = {
   scenarios: {
@@ -16,66 +9,35 @@ export const options = {
       executor: 'shared-iterations',
       iterations: Number(__ENV.REQUESTS || 200),
       vus: Number(__ENV.VUS || 20),
-      maxDuration: '2m',
+      maxDuration: '5m',
     },
   },
 };
 
-const target = __ENV.TARGET || 'http://localhost:18080/orders';
-
+const target = __ENV.TARGET || 'http://localhost:8080/orders';
 const params = {
   headers: {
-    Host: 'order-api.functions.example.com',
+    Host: __ENV.HOST || 'order-api.functions.knative.test',
     'Content-Type': 'application/json',
   },
 };
-
-const runId = __ENV.RUN_ID || 'manual';
+// run_e2.py finds a run's orders in PostgreSQL by this item.
+const body = JSON.stringify({ item: __ENV.TAG || 'demo', quantity: 1 });
 
 export default function () {
-  const orderId = `e2-${runId}-${__VU}-${__ITER}`;
+  const sentAt = new Date().toISOString();
+  const response = http.post(target, body, params);
+  const accepted = check(response, { accepted: (r) => r.status === 202 });
+  const order = accepted ? response.json() : {};
 
-  const response = http.post(
-    target,
+  // One line per request, read by run_e2.py. These lines go to a file, not to the terminal.
+  console.log(
     JSON.stringify({
-      order_id: orderId,
-      item: 'demo',
-      quantity: 1,
-    }),
-    params
+      sent_at: sentAt,
+      status: response.status,
+      accepted,
+      order_id: order.order_id || null,
+      trace_id: order.trace_id || null,
+    })
   );
-
-  const accepted = response.status === 202;
-  let traceId = '';
-
-  if (accepted) {
-    acceptedRequests.add(1);
-
-    try {
-      traceId = response.json('trace_id') || '';
-    } catch (_) {
-      traceId = '';
-    }
-  }
-
-  const validTraceId = /^[0-9a-f]{32}$/.test(traceId);
-
-  if (validTraceId) {
-    validTraceIds.add(1);
-  } else if (accepted) {
-    missingTraceIds.add(1);
-  }
-
-  check(response, {
-    accepted: (r) => r.status === 202,
-    'trace ID returned': () => !accepted || validTraceId,
-  });
-
-  // Structured per-request record, collected by run_e2.py.
-  console.log(`E2_RESULT=${JSON.stringify({
-    order_id: orderId,
-    status: response.status,
-    accepted,
-    trace_id: validTraceId ? traceId : null,
-  })}`);
 }

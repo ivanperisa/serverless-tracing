@@ -9,7 +9,7 @@ The implementation status of every ID in the [technical plan](plan.md). Update a
 | Not started | Nothing exists yet |
 | Open | Needs a choice that the plan leaves to a workstream |
 
-Last updated: 15 December 2026.
+Last updated: 19 December 2026.
 
 ## Tracing client (CL), WS-client
 
@@ -76,7 +76,7 @@ Last updated: 15 December 2026.
 | PF5 | Done | `Makefile`, `deploy/cluster/up.sh`, `scripts/smoke.py` | Cluster sizes: `up`, `up-kafka`, `up-full` |
 | PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. Also checks pinned versions and the WSL setup. |
 | PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is pinned. |
-| PF8 | Not started | `experiments/README.md` | Documented, not automated |
+| PF8 | Skeleton | `experiments/common.py` | Every experiment writes a `metadata.json` with the commit, machine, Docker memory and date. Not yet used for a final run. |
 | PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. Span counts wait for CL5 and SC6. |
 | PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). The final choice is made at integration. |
 
@@ -84,16 +84,16 @@ Last updated: 15 December 2026.
 
 | ID | Status | Where | Notes |
 |---|---|---|---|
-| E1 | Skeleton | `experiments/exp1-latency/` | Constant-rate k6 script. No warm-up handling or repetitions yet. |
-| E2 | Skeleton | `experiments/exp2-scale-zero/` | Burst k6 script. No Jaeger counting yet. |
-| E3 | Skeleton | `experiments/exp3-resources/` | Stepped open arrival-rate k6 script. No metric export yet. |
-| K1 | Not started | | Needs CL7 and PL6 |
-| K2 | Not started | | Needs SC5 and the Jaeger counting script |
-| K3 | Not started | | Needs CL6 |
-| K4 | Not started | | Needs CL6 and PL6 |
-| K5 | Not started | | Needs PF9 |
-| K6 | Not started | | Needs PF9 and PF10 |
-| K7 | Not started | | Needs PF9 |
+| E1 | Skeleton | `experiments/exp1-latency/`, `experiments/analysis/` | Runner with warm-up, rotating repetitions, internal timers and KPI calculation. Tested with k6 against a simulated cluster, not yet on a real one. |
+| E2 | Skeleton | `experiments/exp2-scale-zero/`, `experiments/analysis/` | Runner for both cases, with PostgreSQL and Jaeger checks. Tested like E1. Results count once SC5 and SC8 are done. |
+| E3 | Skeleton | `experiments/exp3-resources/`, `experiments/analysis/` | Runner with stepped load and Prometheus export. Tested like E1, so the queries still need a check on a real cluster. |
+| K1 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E1. No results yet. |
+| K2 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E2. Needs SC5. |
+| K3 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E1. No results yet. |
+| K4 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E1. No results yet. |
+| K5 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E3. Needs the final sidecar (SC1, SC3). |
+| K6 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E3. Needs the final choice in PF10. |
+| K7 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E3. No results yet. |
 
 ## Risks (R)
 

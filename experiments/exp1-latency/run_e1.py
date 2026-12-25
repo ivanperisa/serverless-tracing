@@ -1,173 +1,169 @@
+"""Experiment 1 (plan E1): response latency and in-function execution time of every mode."""
 
 import argparse
-import json
-import shutil
-import subprocess
-from datetime import datetime
+import re
+import sys
+import threading
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-ROOT = Path(__file__).resolve().parents[2]
-LOAD_SCRIPT = ROOT / "experiments" / "exp1-latency" / "load.js"
-RESULTS_DIR = ROOT / "experiments" / "results"
-OVERLAYS_DIR = ROOT / "deploy" / "functions" / "overlays"
+import common  # noqa: E402
 
-ALL_MODES = ["none", "otel-sync", "otel-batch", "uds"]
-SERVICES = ["order-api", "order-writer"]
-
-
-def run_command(command):
-    print(f"\n$ {' '.join(map(str, command))}", flush=True)
-    subprocess.run(command, cwd=ROOT, check=True)
+LOAD_SCRIPT = Path(__file__).with_name("load.js")
+TIMERS = {
+    "order-api": 'sltrace_execution_seconds_{}{{function="order-api"}}',
+    "order-writer": 'sltrace_execution_seconds_{}{{function="order-writer"}}',
+    "kafka-publish": "sltrace_kafka_publish_seconds_{}",
+}
 
 
-def check_tools():
-    missing = [
-        tool for tool in ["kubectl", "k6"]
-        if shutil.which(tool) is None
-    ]
-    if missing:
-        raise RuntimeError(
-            f"Missing required tools: {', '.join(missing)}"
+def parse_timers(text):
+    """Return {timer: (sum, count)} from a function's /metrics."""
+    values = dict(re.findall(r"^(sltrace_\S+) (\S+)$", text, re.MULTILINE))
+    return {
+        timer: (float(values[name.format("sum")]), float(values[name.format("count")]))
+        for timer, name in TIMERS.items()
+        if name.format("count") in values
+    }
+
+
+class TimerReader:
+    """Adds up the functions' internal timers (PL4, PL6) over all pods.
+
+    It reads each pod directly, so E1 doesn't need Prometheus running on the same laptop. During a
+    run it reads every few seconds, because a pod that scales down takes its timers with it.
+    """
+
+    def __init__(self, interval):
+        self.interval = interval
+        self.latest = {}
+        self._stop = threading.Event()
+
+    def read(self):
+        for pod in common.function_pods():
+            name = pod["metadata"]["name"]
+            path = f"/api/v1/namespaces/{common.NAMESPACE}/pods/{name}:8080/proxy/metrics"
+            # A pod that is starting or stopping doesn't answer.
+            text = common.quiet_output(["kubectl", "get", "--raw", path])
+            if text:
+                self.latest[name] = parse_timers(text)
+
+    def _loop(self):
+        while not self._stop.wait(self.interval):
+            try:
+                self.read()
+            except common.ExperimentError as error:
+                print(f"WARNING: couldn't read the timers: {error}", flush=True)
+
+    def __enter__(self):
+        self.read()
+        self.before = dict(self.latest)
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._stop.set()
+        self._thread.join()
+
+    def result(self):
+        """Read once more, and return the mean duration and number of calls since the start."""
+        self.read()
+        return timer_means(self.before, self.latest)
+
+
+def timer_means(before, after):
+    result = {}
+    for timer in TIMERS:
+        seconds = count = 0
+        for pod, timers in after.items():
+            end = timers.get(timer, (0, 0))
+            start = before.get(pod, {}).get(timer, (0, 0))
+            seconds += end[0] - start[0]
+            count += end[1] - start[1]
+        result[timer] = {"mean_ms": 1000 * seconds / count if count else None, "count": int(count)}
+    return result
+
+
+def measure(args, host, mode, rate, repetition, directory):
+    name = f"{mode}-rate{rate}-run{repetition}"
+    tag = f"{directory.name}-{name}"
+    print(f"\n--- {name}", flush=True)
+    env = {"RATE": rate, "TARGET": f"{args.gateway}/orders", "HOST": host}
+
+    common.restart_jaeger()
+    warmup_tag = f"{tag}-warmup"
+    warmup = common.run_k6(
+        LOAD_SCRIPT,
+        {**env, "DURATION": args.warmup, "TAG": warmup_tag},
+        directory / f"{name}-warmup-k6.json",
+    )
+    warmup_accepted = common.k6_count(warmup, "accepted_requests")
+    common.wait_for_orders(warmup_tag, warmup_accepted, args.drain_timeout)
+
+    jaeger = common.jaeger_state()
+    with TimerReader(args.timer_interval) as reader:
+        metrics = common.run_k6(
+            LOAD_SCRIPT,
+            {**env, "DURATION": args.duration, "TAG": tag},
+            directory / f"{name}-k6.json",
         )
+        load = common.load_summary(metrics)
+        stored = common.wait_for_orders(tag, load["accepted"], args.drain_timeout)
+    execution = reader.result()
 
-
-def set_min_scale(min_scale):
-    annotation = "autoscaling.knative.dev/min-scale"
-
-    for service in SERVICES:
-        value = min_scale if min_scale == "1" else None
-
-        patch = {
-            "spec": {
-                "template": {
-                    "metadata": {
-                        "annotations": {
-                            annotation: value
-                        }
-                    }
-                }
-            }
-        }
-
-        run_command([
-            "kubectl", "patch", "ksvc", service,
-            "-n", "functions",
-            "--type=merge",
-            "-p", json.dumps(patch),
-        ])
-
-
-def deploy(mode, min_scale):
-    print(f"\n{'=' * 60}")
-    print(f"Deploying mode: {mode}")
-    print(f"{'=' * 60}")
-
-    overlay = OVERLAYS_DIR / mode
-    if not overlay.is_dir():
-        raise FileNotFoundError(f"Overlay not found: {overlay}")
-
-    run_command(["kubectl", "apply", "-k", str(overlay)])
-
-    set_min_scale(min_scale)
-
-    run_command([
-        "kubectl", "wait", "ksvc",
-        "--all",
-        "-n", "functions",
-        "--for=condition=Ready",
-        "--timeout=180s",
-    ])
-
-
-def run_k6(rate, duration, target, summary_file=None):
-    command = [
-        "k6", "run",
-        "-e", f"RATE={rate}",
-        "-e", f"DURATION={duration}",
-        "-e", f"TARGET={target}",
-    ]
-
-    if summary_file:
-        command.extend(["--summary-export", str(summary_file)])
-
-    command.append(str(LOAD_SCRIPT))
-    run_command(command)
-
-
-def run_experiment(args):
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-
-    # One identifier for all runs in this experiment.
-    experiment_id = datetime.now().strftime("%Y%m%d-%H%M%S")
-
-    for mode in args.modes:
-        deploy(mode, args.min_scale)
-
-        for run_number in range(1, args.runs + 1):
-            print(f"\n--- {mode}: run {run_number}/{args.runs} ---")
-
-            if args.warmup_duration != "0s":
-                print(f"Warm-up: {args.warmup_duration}")
-                run_k6(
-                    args.rate,
-                    args.warmup_duration,
-                    args.target,
-                )
-
-            result_file = (
-                RESULTS_DIR
-                / f"exp1-{experiment_id}-{mode}-run{run_number}.json"
+    warnings = common.load_warnings(load)
+    if common.jaeger_state() != jaeger:
+        warnings.append("Jaeger restarted during the run")
+    for timer in ("order-api", "order-writer"):
+        # More calls than orders is normal: Kafka may deliver an order twice.
+        if execution[timer]["count"] < 0.99 * load["accepted"]:
+            warnings.append(
+                f"the {timer} timer covers {execution[timer]['count']} of {load['accepted']} orders"
             )
+    common.write_json(
+        directory / f"{name}.json",
+        {
+            "experiment": "e1",
+            "mode": mode,
+            "rate": rate,
+            "run": repetition,
+            "load": load,
+            "stored_orders": stored,
+            "execution": execution,
+            "images": common.image_ids(),
+            "warnings": warnings,
+        },
+    )
+    for warning in warnings:
+        print(f"WARNING: {warning}", flush=True)
 
-            print(f"Measurement: {args.duration}")
-            run_k6(
-                args.rate,
-                args.duration,
-                args.target,
-                result_file,
-            )
 
-            print(f"Saved: {result_file}")
-
-    print("\nE1 experiment completed.")
+def experiment(args):
+    directory = common.new_experiment("e1", vars(args))
+    for repetition in range(1, args.runs + 1):
+        for mode in common.mode_order(args.modes, repetition):
+            common.deploy(mode, directory / f"deploy-{mode}", 1, args.max_scale)
+            host = common.order_api_host()
+            common.check_pipeline(args.gateway, host, mode)
+            for rate in args.rates:
+                measure(args, host, mode, rate, repetition, directory)
+    print(f"\nE1 finished. Next: python3 experiments/analysis/analyze.py {directory}")
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Run Experiment 1 across tracing modes."
-    )
-
+    parser = argparse.ArgumentParser(description=__doc__)
+    common.add_common_arguments(parser, common.MODES)
     parser.add_argument(
-        "--modes",
-        nargs="+",
-        choices=ALL_MODES,
-        default=ALL_MODES,
+        "--rates", type=common.int_list, default=[10, 30, 50], help="requests/s, e.g. 10,30,50"
     )
-    parser.add_argument("--rate", type=int, default=10)
-    parser.add_argument("--duration", default="5m")
-    parser.add_argument("--warmup-duration", default="30s")
-    parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument(
-        "--min-scale",
-        choices=["0", "1"],
-        default="1",
-        help="Keep at least one replica warm (default: 1).",
-    )
-    parser.add_argument(
-        "--target",
-        default="http://localhost:18080/orders",
-    )
-
-    args = parser.parse_args()
-
-    if args.rate <= 0 or args.runs <= 0:
-        parser.error("--rate and --runs must be positive")
-
-    return args
+    parser.add_argument("--duration", type=common.duration, default="5m")
+    parser.add_argument("--warmup", type=common.duration, default="1m", help="discarded")
+    parser.add_argument("--timer-interval", type=common.positive_int, default=15, help="seconds")
+    parser.add_argument("--drain-timeout", type=common.positive_int, default=300, help="seconds")
+    return parser.parse_args()
 
 
 if __name__ == "__main__":
-    args = parse_args()
-    check_tools()
-    run_experiment(args)
+    common.main(experiment, parse_args())
