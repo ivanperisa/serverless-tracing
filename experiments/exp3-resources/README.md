@@ -39,3 +39,4 @@ The Grafana dashboard **Serverless tracing** shows all of these. The Knative met
 - **Units:** 1 GB is 10⁹ bytes and 1 MB is 10⁶ bytes.
 - **K5:** the highest RSS that any single sidecar reached in a run.
 - The runner queries Prometheus through the Kubernetes API, so no port-forward is needed. It stops if a metric is missing.
+- **Cap on pods:** at most 5 per function, the same for every mode. A run in which a function reaches the cap gets a warning, because the cap could then hide the extra replicas that K6 and K7 look for. If that happens, rerun with a higher `--max-scale`.

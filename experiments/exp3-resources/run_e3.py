@@ -60,6 +60,27 @@ def collect(mode, start, end, step):
     return series
 
 
+def capped_functions(prometheus, revisions, max_scale):
+    """Warn when a function reached max-scale, because the cap may then hide replicas (K6, K7)."""
+    warnings = []
+    for function, revision in revisions.items():
+        highest = max(
+            (
+                float(value)
+                for query in ("desired_replicas", "replicas")
+                for entry in prometheus[query]
+                if entry["metric"].get("kn_revision_name") == revision
+                for _, value in entry["values"]
+            ),
+            default=0,
+        )
+        if max_scale and highest >= max_scale:
+            warnings.append(
+                f"{function} reached max-scale ({max_scale} pods), so the cap may hide replicas"
+            )
+    return warnings
+
+
 def step_windows(start, rates, ramp, step):
     """Return when each rate was held constant."""
     windows = []
@@ -119,6 +140,8 @@ def measure(args, host, mode, revisions, repetition, directory):
         common.parse_seconds(args.ramp_duration),
         common.parse_seconds(args.step_duration),
     )
+    prometheus = collect(mode, start, end, args.prometheus_step)
+    warnings += capped_functions(prometheus, revisions, args.max_scale)
     common.write_json(
         directory / f"{name}.json",
         {
@@ -131,7 +154,7 @@ def measure(args, host, mode, revisions, repetition, directory):
             "steps": windows,
             "load": load,
             "stored_orders": stored,
-            "prometheus": collect(mode, start, end, args.prometheus_step),
+            "prometheus": prometheus,
             "images": images,
             "warnings": warnings,
         },
