@@ -103,12 +103,14 @@ def stop_pods(timeout):
 
 
 def function_restarts():
-    """Return {pod: restart count of its function container}."""
+    """Return {pod: restart count of its function container}, for running containers only,
+    because only those can be killed and then restarted."""
     return {
         pod["metadata"]["name"]: status["restartCount"]
         for pod in common.function_pods()
+        if "deletionTimestamp" not in pod["metadata"]
         for status in pod.get("status", {}).get("containerStatuses", [])
-        if status["name"] == "function"
+        if status["name"] == "function" and "running" in status.get("state", {})
     }
 
 
