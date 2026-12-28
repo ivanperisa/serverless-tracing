@@ -29,5 +29,5 @@ python3 experiments/exp1-latency/run_e1.py --rates 10,30,50 --runs 3
 
 - **Cold starts:** `min-scale` is 1 for every mode, and a 1-minute warm-up is discarded before each run.
 - **Repetitions:** 3, with the modes in rotating order.
-- **K1:** the result is the sum of both functions' overhead, which is stricter than one function alone. The client benchmark (`client/bench/send_path.py`, CL7) gives the send time itself.
+- **K1:** the result is the sum of both functions' overhead, which is stricter than one function alone. In the trial, the Kafka publish varied by 0.4 ms between modes, more than the overhead of `uds`. The analysis therefore also shows K1 without `order-api`'s Kafka publish. The client benchmark (`client/bench/send_path.py`, CL7) gives the send time itself, and is the most precise number for K1.
 - **Timers:** the runner reads them directly from the pods, so E1 runs without Prometheus on the same laptop. They give exact means, not percentiles. A warning appears if they cover less than 99 % of the orders.

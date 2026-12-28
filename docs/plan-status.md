@@ -9,7 +9,7 @@ The implementation status of every ID in the [technical plan](plan.md). Update a
 | Not started | Nothing exists yet |
 | Open | Needs a choice that the plan leaves to a workstream |
 
-Last updated: 19 December 2026.
+Last updated: 28 December 2026.
 
 ## Tracing client (CL), WS-client
 
@@ -84,16 +84,16 @@ Last updated: 19 December 2026.
 
 | ID | Status | Where | Notes |
 |---|---|---|---|
-| E1 | Skeleton | `experiments/exp1-latency/`, `experiments/analysis/` | Runner with warm-up, rotating repetitions, internal timers and KPI calculation. Tested with k6 against a simulated cluster, not yet on a real one. |
-| E2 | Skeleton | `experiments/exp2-scale-zero/`, `experiments/analysis/` | Runner for both cases, with PostgreSQL and Jaeger checks. Tested like E1. Results count once SC5 and SC8 are done. |
-| E3 | Skeleton | `experiments/exp3-resources/`, `experiments/analysis/` | Runner with stepped load and Prometheus export. Tested like E1, so the queries still need a check on a real cluster. |
-| K1 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E1. No results yet. |
-| K2 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E2. Needs SC5. |
-| K3 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E1. No results yet. |
-| K4 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E1. No results yet. |
-| K5 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E3. Needs the final sidecar (SC1, SC3). |
-| K6 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E3. Needs the final choice in PF10. |
-| K7 | Skeleton | `experiments/analysis/analyze.py` | Calculated from E3. No results yet. |
+| E1 | Done | `experiments/exp1-latency/`, `experiments/analysis/` | Trial on the cluster on 28 December. Final runs follow. |
+| E2 | Done | `experiments/exp2-scale-zero/`, `experiments/analysis/` | Three cases, the third from decision 0005. The first two passed a trial on the cluster on 28 December. Final runs follow. |
+| E3 | Done | `experiments/exp3-resources/`, `experiments/analysis/` | Trial on the cluster on 28 December, with every Prometheus query returning data. Final runs follow. |
+| K1 | Skeleton | `experiments/analysis/analyze.py` | Also reported without the Kafka publish (R5). Waits for the final runs. |
+| K2 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
+| K3 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
+| K4 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
+| K5 | Skeleton | `experiments/analysis/analyze.py` | Trial at 10 req/s: 7.1 MB RSS and 7.5 millicores. Waits for the final runs. |
+| K6 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
+| K7 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
 
 ## Risks (R)
 

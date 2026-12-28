@@ -15,6 +15,7 @@ from statistics import mean
 
 RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
 MODES = ["none", "otel-sync", "otel-batch", "uds"]
+CASES = ["scale-to-zero", "pending", "crash"]
 FUNCTIONS = ["order-api", "order-writer"]
 MB = 1e6
 GB = 1e9
@@ -108,6 +109,17 @@ def k1(by_mode):
     return sum(overhead(by_mode, "uds", function) for function in FUNCTIONS)
 
 
+def without_publish(run):
+    return execution(run, "order-api") - execution(run, "kafka-publish")
+
+
+def k1_without_publish(by_mode):
+    """K1 with order-api's Kafka publish taken out, because its variation is larger than the
+    overhead of uds."""
+    api = without_publish(by_mode["uds"]) - without_publish(by_mode["none"])
+    return api + overhead(by_mode, "uds", "order-writer")
+
+
 def k3(by_mode, baseline, percentile):
     """Reduction of uds's response latency in percent."""
     uds = by_mode["uds"]["load"]["response_ms"][percentile]
@@ -154,6 +166,11 @@ def report_e1(runs):
             ["K1", rate, "uds overhead, both functions", "< 3 ms"]
             + [spread(values, 3, " ms"), verdict(values, lambda value: value < 3)]
         )
+        values = paired(cell, k1_without_publish)
+        rows.append(
+            ["K1", rate, "same, without order-api's Kafka publish", "< 3 ms"]
+            + [spread(values, 3, " ms"), verdict(values, lambda value: value < 3)]
+        )
         baseline = [
             run["load"]["response_ms"]["p95"] for run in cell if run["mode"] == "none"
         ]  # K3 only counts where none responds in under 50 ms.
@@ -192,7 +209,7 @@ def report_e2(runs):
     rows = []
     for (case, mode), cell in sorted(
         group(runs, "case", "mode").items(),
-        key=lambda item: (item[0][0] != "scale-to-zero", MODES.index(item[0][1])),
+        key=lambda item: (CASES.index(item[0][0]), MODES.index(item[0][1])),
     ):
         missing = defaultdict(int)
         for run in cell:
@@ -463,7 +480,7 @@ def draw_e1(plt, runs, out):
 
 
 def draw_e2(plt, runs, out):
-    cases = [c for c in ("scale-to-zero", "pending") if any(run["case"] == c for run in runs)]
+    cases = [c for c in CASES if any(run["case"] == c for run in runs)]
     figure, axes = plt.subplots(1, 2, figsize=(10, 3.8), layout="constrained")
     for axis, (key, label) in zip(
         axes,

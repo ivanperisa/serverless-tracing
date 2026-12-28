@@ -4,13 +4,14 @@ Plan: [E2](../../docs/plan.md#e2-trace-completeness-during-scale-to-zero-rq2). K
 
 **Modes:** `otel-sync`, `otel-batch` and `uds`. `otel-batch` is the most relevant comparison, because it holds spans in memory inside the function.
 
-**Workload:** two cases, each repeated across several runs.
+**Workload:** three cases, each repeated across several runs.
 
 1. **Normal scale-down:** a short burst of requests creates pods, then no traffic until Knative scales them to zero.
-2. **Stop with spans pending:** once every order is in PostgreSQL, the runner deletes all function pods. `otel-batch` gets an export delay of 300 s, so its spans are still in memory. Without this case, `otel-batch` may have exported everything long before its pod stops (risk R3).
+2. **Stop with spans pending:** once every order is in PostgreSQL, the runner deletes all function pods. `otel-batch` gets an export delay of 300 s, so its spans are still in memory. Without this case, `otel-batch` may have exported everything long before its pod stops (risk R3). The sidecar gets the same delay and batch size.
+3. **Crash with spans pending:** like the second case, but first the runner kills every function process with SIGKILL, as a crash or an out-of-memory kill would. The sidecar keeps running. This case isn't in the proposal. [Decision 0005](../../docs/decisions/0005-e2-crash-case.md) explains why we added it.
 
 ```bash
-python3 experiments/exp2-scale-zero/run_e2.py --requests 200 --runs 3
+python3 experiments/exp2-scale-zero/run_e2.py
 ```
 
 **Measure:**
@@ -33,11 +34,9 @@ python3 experiments/exp2-scale-zero/run_e2.py --requests 200 --runs 3
 - **Expected spans:** four per order, the same list that `make smoke` checks (`scripts/smoke.py`).
 - **Cold starts:** every run starts from zero pods, because that is what happens after a real scale-down. Spans lost while a pod starts (R1) count as lost. The result lists each incomplete order with its time and its missing spans, which helps to tell them apart from spans lost at shutdown.
 - **Query margin:** 30 s after the last order is in PostgreSQL **and** the pods that held its spans are gone. Nothing can still export by then, so the margin only covers Jaeger itself.
-- **Proof that spans were pending:** in the second case, the runner also counts the spans in Jaeger just before it stops the pods. It warns if nothing was pending.
+- **Proof that spans were pending:** in the second and third cases, the runner also counts the spans in Jaeger just before it stops the pods. It warns if nothing was pending.
 - **Logs:** the containers' logs are saved until they stop, for the sidecar's counts (SC6) and for export errors.
 
-**Before the results count:**
+- **Pods:** at most 5 per function (`--max-scale`), the same for every mode. Without a cap, a burst of 20 requests started 13 pods per function.
 
-- The sidecar doesn't flush on SIGTERM yet (SC5).
-- The sidecar's flush interval can't be changed yet (SC8). When it can, give it the same delay as `otel-batch`: `--uds-pending-env NAME=VALUE`.
-- `otel-batch` flushes on SIGTERM in our containers, so it may lose nothing in either case. See [R3](../../docs/risks.md#r3-baseline-exporters-lose-less-than-expected).
+**Trial (28 December, 20 orders per run, sidecar from PR 1):** no span was lost in the first two cases, in any mode. The sidecar's flush on SIGTERM works: Jaeger had 0 of 80 spans before the pods stopped and 80 of 80 after. `otel-batch` also delivered everything, because the Python SDK flushes at exit (R3). That is why the crash case exists.

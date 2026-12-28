@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -21,15 +22,30 @@ from smoke import EXPECTED_SPANS  # noqa: E402
 
 LOAD_SCRIPT = Path(__file__).with_name("burst.js")
 TRACED_MODES = ["otel-sync", "otel-batch", "uds"]
-CASES = ["scale-to-zero", "pending"]
+# scale-to-zero: Knative stops idle pods. pending: the pods are stopped while spans are still
+# buffered. crash: the function process is killed while spans are buffered (decision 0005).
+CASES = ["scale-to-zero", "pending", "crash"]
+# Large enough that a burst never fills a batch, so spans leave only on the timer or at shutdown.
+BUFFERED_SPANS = 4096
 
 
-def pending_env(mode, delay_seconds, uds_pending_env):
-    """Return the function's and the sidecar's settings that keep spans in memory (R3)."""
+def pending_env(mode, delay_seconds):
+    """Return the function's and the sidecar's settings that keep spans in memory (R3).
+
+    Both modes get the same delay and the same batch size, so neither exports earlier.
+    """
     if mode == "otel-batch":
-        return [("OTEL_BSP_SCHEDULE_DELAY", str(delay_seconds * 1000))], []
+        return [
+            ("OTEL_BSP_SCHEDULE_DELAY", str(delay_seconds * 1000)),
+            ("OTEL_BSP_MAX_QUEUE_SIZE", str(BUFFERED_SPANS)),
+            ("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", str(BUFFERED_SPANS)),
+        ], []
     if mode == "uds":
-        return [], uds_pending_env
+        return [], [
+            ("SLTRACE_FLUSH_INTERVAL", f"{delay_seconds}s"),
+            ("SLTRACE_BATCH_SIZE", str(BUFFERED_SPANS)),
+            ("SLTRACE_BUFFER_CAPACITY", str(BUFFERED_SPANS)),
+        ]
     return [], []  # otel-sync never holds a finished span.
 
 
@@ -138,6 +154,47 @@ def stop_pods(timeout):
     return len(names)
 
 
+def function_restarts():
+    """Return {pod: restart count of its function container}."""
+    return {
+        pod["metadata"]["name"]: status["restartCount"]
+        for pod in common.function_pods()
+        for status in pod.get("status", {}).get("containerStatuses", [])
+        if status["name"] == "function"
+    }
+
+
+KILL_FUNCTIONS = (
+    "for c in $(crictl ps -q --name '^function$' "
+    "--label io.kubernetes.pod.namespace=functions); do "
+    'kill -9 "$(crictl inspect -o go-template --template "{{.info.pid}}" "$c")" && echo killed; '
+    "done"
+)
+
+
+def crash_functions(timeout):
+    """Kill every function process with SIGKILL, as a crash or an out-of-memory kill would.
+
+    The kill comes from the kind node, because a process can't SIGKILL its own container's
+    PID 1. The sidecar and the queue-proxy keep running, and Kubernetes restarts the function.
+    """
+    before = function_restarts()
+    nodes = [node["metadata"]["name"] for node in common.kubectl_json("get", "nodes")["items"]]
+    killed = 0
+    for node in nodes:  # In kind, each node is a Docker container with the node's name.
+        result = common.output(["docker", "exec", node, "sh", "-c", KILL_FUNCTIONS])
+        killed += result.split().count("killed")
+    if killed < len(before):
+        raise common.ExperimentError(f"Killed {killed} function processes of {len(before)} pods")
+
+    def restarted():
+        now = function_restarts()
+        return all(now.get(pod, count) > count for pod, count in before.items())
+
+    common.poll("Kubernetes restarts the killed functions", restarted, timeout)
+    return killed
+
+
 def measure(args, host, case, mode, repetition, directory):
     name = f"{case}-{mode}-run{repetition}"
     tag = f"{directory.name}-{name}"
@@ -179,13 +236,15 @@ def measure(args, host, case, mode, repetition, directory):
             return {trace: jaeger_span_names(args.jaeger, trace) for trace in traces}
 
         images = common.image_ids()
-        before_stop = stopped = None
-        if case == "pending":
+        before_stop = stopped = killed = None
+        if case == "scale-to-zero":
+            common.wait_for_scale_to_zero(args.scale_down_timeout)
+        else:
             # Shows whether spans really were pending when the pods were stopped.
             before_stop = completeness(orders, query_jaeger())["received_spans"]
+            if case == "crash":
+                killed = crash_functions(args.scale_down_timeout)
             stopped = stop_pods(args.scale_down_timeout)
-        else:
-            common.wait_for_scale_to_zero(args.scale_down_timeout)
 
     # The pods that held this run's spans are gone, so only Jaeger can still be busy with them.
     print(f"Waiting {args.query_margin}s before querying Jaeger...", flush=True)
@@ -197,7 +256,7 @@ def measure(args, host, case, mode, repetition, directory):
         warnings.append(f"{len(requests) - len(orders)} of {len(requests)} requests failed")
     if common.jaeger_state() != jaeger:
         warnings.append("Jaeger restarted during the run and lost its traces")
-    if case == "pending" and mode != "otel-sync" and before_stop == result["expected_spans"]:
+    if case != "scale-to-zero" and mode != "otel-sync" and before_stop == result["expected_spans"]:
         warnings.append("no span was pending when the pods stopped, so this run doesn't test loss")
     common.write_json(
         directory / f"{name}.json",
@@ -210,6 +269,7 @@ def measure(args, host, case, mode, repetition, directory):
             "accepted": len(orders),
             "received_before_stop": before_stop,
             "stopped_pods": stopped,
+            "killed_functions": killed,
             **result,
             "images": images,
             "warnings": warnings,
@@ -224,21 +284,16 @@ def measure(args, host, case, mode, repetition, directory):
 
 
 def experiment(args):
-    if "pending" in args.cases and "uds" in args.modes and not args.uds_pending_env:
-        print(
-            "WARNING: without --uds-pending-env, the sidecar keeps its normal flush interval in "
-            "the pending case, so uds is tested less strictly than otel-batch."
-        )
+    if "crash" in args.cases and shutil.which("docker") is None:
+        raise common.ExperimentError("The crash case needs docker, to reach the kind node")
     directory = common.new_experiment("e2", vars(args))
     common.restart_jaeger()
     for repetition in range(1, args.runs + 1):
         for case in args.cases:
             for mode in common.mode_order(args.modes, repetition):
                 function_env, sidecar_env = [], []
-                if case == "pending":
-                    function_env, sidecar_env = pending_env(
-                        mode, args.pending_delay, args.uds_pending_env
-                    )
+                if case != "scale-to-zero":
+                    function_env, sidecar_env = pending_env(mode, args.pending_delay)
                 overlay = directory / f"deploy-{case}-{mode}"
                 common.deploy(mode, overlay, 0, args.max_scale, function_env, sidecar_env)
                 host = common.order_api_host()
@@ -258,15 +313,7 @@ def parse_args():
         "--pending-delay",
         type=common.positive_int,
         default=300,
-        help="otel-batch's export delay in the pending case, in seconds",
-    )
-    parser.add_argument(
-        "--uds-pending-env",
-        type=common.env_pair,
-        nargs="+",
-        default=[],
-        metavar="NAME=VALUE",
-        help="sidecar settings that give the same delay in the pending case (SC8)",
+        help="export delay of otel-batch and of the sidecar in the pending and crash cases (s)",
     )
     parser.add_argument("--query-margin", type=int, default=30, help="seconds")
     parser.add_argument("--drain-timeout", type=common.positive_int, default=300, help="seconds")

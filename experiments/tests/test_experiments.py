@@ -97,6 +97,31 @@ def test_latency_kpis():
     assert analyze.k4(modes, "order-api") == pytest.approx(95)
 
 
+def test_k1_without_the_kafka_publish():
+    def run(api, publish, writer):
+        return {
+            "execution": {
+                "order-api": {"mean_ms": api},
+                "kafka-publish": {"mean_ms": publish},
+                "order-writer": {"mean_ms": writer},
+            }
+        }
+
+    # uds published 0.4 ms faster, which hides its overhead in K1.
+    modes = {"none": run(1.6, 1.5, 2.0), "uds": run(1.4, 1.1, 2.1)}
+    assert analyze.k1(modes) == pytest.approx(-0.1)
+    assert analyze.k1_without_publish(modes) == pytest.approx(0.3)
+
+
+def test_pending_and_crash_buffer_the_same_way():
+    batch, _ = run_e2.pending_env("otel-batch", 300)
+    _, sidecar = run_e2.pending_env("uds", 300)
+    assert dict(batch)["OTEL_BSP_SCHEDULE_DELAY"] == "300000"
+    assert dict(sidecar)["SLTRACE_FLUSH_INTERVAL"] == "300s"
+    assert dict(batch)["OTEL_BSP_MAX_EXPORT_BATCH_SIZE"] == dict(sidecar)["SLTRACE_BATCH_SIZE"]
+    assert run_e2.pending_env("otel-sync", 300) == ([], [])
+
+
 def test_k7_integrates_function_and_sidecar_memory():
     def series(container, gigabytes):
         values = [[second, str(gigabytes * 1e9)] for second in (0, 5, 10)]

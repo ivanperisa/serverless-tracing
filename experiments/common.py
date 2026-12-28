@@ -74,14 +74,6 @@ def check_tools():
 # --- Deploying a mode ---------------------------------------------------------------------------
 
 
-def env_pair(text):
-    """argparse type for NAME=VALUE."""
-    name, separator, value = text.partition("=")
-    if not (name and separator):
-        raise ValueError(text)
-    return name, value
-
-
 def write_overlay(mode, directory, annotations, function_env=(), sidecar_env=()):
     """Write a Kustomize layer on top of the mode's overlay, without changing any file in deploy/.
 
@@ -412,7 +404,10 @@ def add_common_arguments(parser, modes):
         "--gateway", default="http://localhost:8080", help="address of the Knative gateway"
     )
     parser.add_argument(
-        "--max-scale", type=positive_int, help="cap the pods per function, for every mode (R6)"
+        "--max-scale",
+        type=positive_int,
+        default=5,
+        help="cap the pods per function, the same for every mode (R6, PF10)",
     )
 
 

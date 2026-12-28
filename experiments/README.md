@@ -33,7 +33,7 @@ python3 experiments/exp2-scale-zero/run_e2.py --runs 1 --requests 20 --cases sca
 python3 experiments/exp3-resources/run_e3.py --runs 1 --rates 5,10 --step-duration 1m --warmup 30s
 ```
 
-With the default settings, the load alone takes about 3.6 hours in E1 and 2.6 hours in E3. Redeploying and waiting for pods to stop comes on top. E2 spends nearly all its time waiting for pods to stop, several minutes per run, with 18 runs.
+With the default settings, the load alone takes about 3.6 hours in E1 and 2.6 hours in E3. Redeploying and waiting for pods to stop comes on top. E2 spends nearly all its time waiting for pods to stop, several minutes per run, with 27 runs.
 
 If the Knative gateway isn't at `http://localhost:8080`, for example because you use a port-forward, pass `--gateway`. The runners ask Knative for the host name of `order-api`.
 
@@ -45,7 +45,7 @@ client/.venv/bin/pytest experiments/tests
 
 ## What the runners do
 
-- **Same settings for every mode.** A runner writes a Kustomize layer on top of a mode's overlay, and keeps it in the result directory. It adds the same `min-scale` and `max-scale` to every mode (PF10, R5). E1 and E3 use `min-scale` 1, and E2 uses 0.
+- **Same settings for every mode.** A runner writes a Kustomize layer on top of a mode's overlay, and keeps it in the result directory. It adds the same `min-scale` and `max-scale` to every mode (PF10, R5). E1 and E3 use `min-scale` 1, and E2 uses 0. `max-scale` is 5 everywhere.
 - **No leftovers.** A run starts once the previous revision's pods are gone, and all its earlier orders are in PostgreSQL. E1 and E3 also restart Jaeger before each run, because it keeps every trace in memory and has a 512 MiB limit.
 - **Rotating order.** Each repetition runs every mode once and starts with a different one, so a laptop that heats up doesn't favour a mode (R5).
 - **Checks.** A run that isn't comparable, for example because requests failed or Jaeger restarted, gets a warning in its result file. The analysis lists those runs first.
@@ -63,10 +63,11 @@ Every execution creates `experiments/results/<experiment>-<date>-<time>/`, which
 
 Commit before a final run, and run `make build` after changing code. Each result also records the IDs of the images that ran.
 
-## Still to decide
+## Choices
 
-| Choice | Current default | Where it matters |
+| Choice | Value | Why |
 |---|---|---|
-| Reference machine (R5) | – | All |
-| Cap on pods (R6) | No cap, set one with `--max-scale` | Laptop memory in E2 and E3 |
-| Sidecar settings for E2's pending case (SC8) | – | Set them with `--uds-pending-env` once the sidecar has them |
+| Reference machine (R5) | Ioana's laptop, Windows 11 with WSL2, 15 GB for Docker | Runs all three experiments, and the final runs are done by one person |
+| Cap on pods (R6) | 5 per function, every mode and experiment | A burst of 20 requests from zero started 13 pods per function. 5 leaves room for E3's extra replicas |
+| E2's pending and crash cases | 300 s export delay and batch size 4096, for `otel-batch` and the sidecar | Both hold every span of a burst until the pod stops |
+| E2's crash case | Added, see [decision 0005](../docs/decisions/0005-e2-crash-case.md) | Without it, `otel-batch` and `uds` tie on K2 |
