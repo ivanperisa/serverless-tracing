@@ -19,7 +19,7 @@ import run_e1  # noqa: E402
 import run_e2  # noqa: E402
 import run_e3  # noqa: E402
 
-ALL_SPANS = list(run_e2.EXPECTED_SPANS)
+ALL_SPANS = list(common.EXPECTED_SPANS)
 
 
 @pytest.mark.parametrize(("text", "seconds"), [("90s", 90), ("2m", 120), ("1m30s", 90)])
@@ -59,7 +59,7 @@ def test_timer_means_cover_pods_that_start_or_stop_during_the_run():
 
 def test_completeness_counts_each_expected_span_once():
     orders = [{"trace_id": name} for name in ("complete", "duplicate", "partial", "lost")]
-    result = run_e2.completeness(
+    result = common.completeness(
         orders,
         {
             "complete": ALL_SPANS,
@@ -147,3 +147,53 @@ def test_e3_warns_when_a_function_reaches_the_cap():
     revisions = {"order-api": "api-1", "order-writer": "writer-1"}
     warnings = run_e3.capped_functions(prometheus, revisions, 5)
     assert len(warnings) == 1 and warnings[0].startswith("order-api")
+
+
+def test_poll_retries_after_a_failed_call(monkeypatch):
+    monkeypatch.setattr(common.time, "sleep", lambda _: None)
+    answers = iter([common.ExperimentError("API server timeout"), None, "ready"])
+
+    def check():
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    assert common.poll("something", check, timeout=60) == "ready"
+
+
+def test_crash_counts_a_removed_pod_as_restarted(monkeypatch):
+    calls = iter([{"a": 0, "b": 0}, {"a": 1}])  # Pod b scaled down after the kill.
+    monkeypatch.setattr(run_e2, "function_restarts", lambda: next(calls))
+    monkeypatch.setattr(
+        common, "kubectl_json", lambda *_: {"items": [{"metadata": {"name": "node"}}]}
+    )
+    monkeypatch.setattr(common, "output", lambda *_, **__: "killed\nkilled\n")
+    assert run_e2.crash_functions(timeout=5) == 2
+
+
+def test_kpi_shows_missing_repetitions():
+    result, verdict = analyze.kpi([60, 70], 3, 1, " %", lambda value: value >= 50)
+    assert result.endswith("2 of 3 repetitions")
+    assert verdict.startswith("Met in the 2 of 3")
+
+
+def test_e3_steps_are_matched_by_rate():
+    def run(rates, value):
+        steps = [{"rate": rate, "start": 10 * i, "end": 10 * i + 9} for i, rate in enumerate(rates)]
+        series = {
+            "metric": {"kn_revision_name": "r"},
+            "values": [[t, str(value)] for t in range(0, 40)],
+        }
+        prometheus = {query: [series] for query in ("concurrency", "desired_replicas", "replicas")}
+        return {
+            "steps": steps,
+            "revisions": {"order-api": "r", "order-writer": "r"},
+            "prometheus": prometheus,
+            "mode": "none",
+        }
+
+    # The second run has no step at 10 req/s, so only the first one counts there.
+    rows = [line for line in analyze.report_e3_steps([run([10, 20], 1), run([20], 3)])]
+    assert rows[0][:3] == [10, "none", "1.00"]
+    assert rows[1][2].startswith("2.00")

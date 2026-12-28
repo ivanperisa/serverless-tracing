@@ -9,13 +9,19 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from smoke import EXPECTED_SPANS  # noqa: E402  The same four spans that `make smoke` checks.
+
 RESULTS_DIR = ROOT / "experiments" / "results"
 OVERLAYS_DIR = ROOT / "deploy" / "functions" / "overlays"
 
@@ -39,14 +45,25 @@ def run(command, **kwargs):
     subprocess.run(command, cwd=ROOT, check=True, **kwargs)
 
 
-def output(command, timeout=60):
-    """Run a command quietly and return what it prints."""
-    result = subprocess.run(
-        command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=timeout
-    )
-    if result.returncode != 0:
-        raise ExperimentError(f"{' '.join(map(str, command))} failed: {result.stderr.strip()}")
-    return result.stdout
+def output(command, timeout=60, attempts=3):
+    """Run a command quietly and return what it prints.
+
+    A failed call is tried again a few times, because one slow answer from the API server must
+    not end hours of measurements. Use attempts=1 for a command that must not run twice.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            result = subprocess.run(
+                command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=timeout
+            )
+            problem = result.stderr.strip()
+            if result.returncode == 0:
+                return result.stdout
+        except subprocess.TimeoutExpired:
+            problem = f"no answer within {timeout}s"
+        if attempt < attempts:
+            time.sleep(5 * attempt)
+    raise ExperimentError(f"{' '.join(map(str, command))} failed: {problem}")
 
 
 def kubectl_json(*args):
@@ -54,14 +71,23 @@ def kubectl_json(*args):
 
 
 def poll(description, check, timeout, interval=2):
-    """Call check until it returns something truthy. Raise if it takes longer than timeout."""
+    """Call check until it returns something truthy. Raise if it takes longer than timeout.
+
+    An error inside check counts as "not yet", so a single failed call doesn't end the run.
+    """
     deadline = time.monotonic() + timeout
+    problem = None
     while True:
-        result = check()
+        try:
+            result = check()
+        except (ExperimentError, OSError, ValueError, subprocess.SubprocessError) as error:
+            result, problem = None, error
+            print(f"WARNING: {description}: {error}. Trying again.", flush=True)
         if result:
             return result
         if time.monotonic() > deadline:
-            raise ExperimentError(f"Timed out after {timeout}s: {description}")
+            reason = f" The last error was: {problem}" if problem else ""
+            raise ExperimentError(f"Timed out after {timeout}s: {description}.{reason}")
         time.sleep(interval)
 
 
@@ -186,14 +212,17 @@ def restart_jaeger():
 
 
 def jaeger_state():
-    """Identify the running Jaeger containers. If this changes during a run, traces were lost."""
+    """Identify the running Jaeger containers. If this changes during a run, traces were lost.
+
+    Returns a non-empty list, so that poll() can retry it.
+    """
     pods = kubectl_json("get", "pods", "-n", "observability", "-l", "app=jaeger")["items"]
     return sorted(
         (pod["metadata"]["name"], status["restartCount"])
         for pod in pods
         if "deletionTimestamp" not in pod["metadata"]
         for status in pod.get("status", {}).get("containerStatuses", [])
-    )
+    ) or [("no running Jaeger", 0)]
 
 
 def psql(query):
@@ -216,12 +245,85 @@ def count_stored_orders(tag):
 def wait_for_orders(tag, expected, timeout):
     """Wait until order-writer has stored every accepted order (R7). Return how many there are."""
     print(f"Waiting for {expected} orders to reach PostgreSQL...", flush=True)
-    poll(
-        f"{expected} orders tagged {tag} reach PostgreSQL",
-        lambda: count_stored_orders(tag) >= expected,
-        timeout,
+
+    def stored():
+        count = count_stored_orders(tag)
+        return (count,) if count >= expected else None
+
+    return poll(f"{expected} orders tagged {tag} reach PostgreSQL", stored, timeout)[0]
+
+
+# --- Checking traces in Jaeger ------------------------------------------------------------------
+
+
+def jaeger_span_names(jaeger, trace_id):
+    """Return the names of a trace's spans, or an empty list if Jaeger doesn't have it."""
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(f"{jaeger}/api/traces/{trace_id}", timeout=15) as response:
+                traces = json.load(response)["data"]
+            return [span["operationName"] for trace in traces for span in trace["spans"]]
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return []
+            problem = error
+        except OSError as error:
+            problem = error
+        time.sleep(2 * attempt)
+    # An unreachable Jaeger must not look like lost spans.
+    raise ExperimentError(f"Jaeger doesn't answer at {jaeger}: {problem}")
+
+
+def completeness(orders, spans_by_trace):
+    """Compare each order's spans with the expected ones, counting each span once (R7)."""
+    missing = Counter()
+    complete = unexpected = 0
+    incomplete_orders = []
+    for order in orders:
+        received = Counter(spans_by_trace.get(order["trace_id"], []))
+        lost = [name for name in EXPECTED_SPANS if name not in received]
+        unexpected += sum(received.values()) - (len(EXPECTED_SPANS) - len(lost))
+        missing.update(lost)
+        if lost:
+            incomplete_orders.append({**order, "missing": lost})
+        else:
+            complete += 1
+    expected = len(orders) * len(EXPECTED_SPANS)
+    received_total = expected - missing.total()
+    return {
+        "expected_spans": expected,
+        "received_spans": received_total,
+        "span_delivery_rate": received_total / expected if expected else None,
+        "complete_traces": complete,
+        "request_completeness": complete / len(orders) if orders else None,
+        "missing_by_span": dict(missing),
+        "duplicate_or_unexpected_spans": unexpected,
+        "incomplete_orders": incomplete_orders,
+    }
+
+
+def check_traces(args, mode, tag):
+    """Check a random sample of a run's traces in Jaeger, so that lost spans don't go unnoticed
+    in E1 and E3. Return the result and a warning, or None and None in none mode."""
+    if mode == "none":
+        return None, None
+    # The sidecar and otel-batch export every few seconds at most, so this is enough.
+    time.sleep(args.trace_margin)
+    limit = f" LIMIT {args.trace_sample}" if args.trace_sample else ""
+    trace_ids = psql(f"SELECT trace_id FROM orders WHERE item = '{tag}' ORDER BY random(){limit}")
+    orders = [{"trace_id": trace_id} for trace_id in trace_ids]
+    result = completeness(
+        orders, {trace: jaeger_span_names(args.jaeger, trace) for trace in trace_ids}
     )
-    return count_stored_orders(tag)
+    result["sampled_orders"] = len(orders)
+    result["incomplete_orders"] = result["incomplete_orders"][:20]
+    warning = None
+    if result["received_spans"] < result["expected_spans"]:
+        warning = (
+            f"{result['expected_spans'] - result['received_spans']} of "
+            f"{result['expected_spans']} spans of {len(orders)} sampled orders aren't in Jaeger"
+        )
+    return result, warning
 
 
 def order_api_host():
@@ -320,7 +422,8 @@ def metadata():
     docker = quiet_output(
         ["docker", "info", "--format", "{{.MemTotal}}|{{.NCPU}}|{{.OperatingSystem}}"]
     )
-    memory, cpus, system = docker.split("|") if docker else (None, None, None)
+    parts = docker.split("|") if docker else []
+    memory, cpus, system = parts if len(parts) == 3 else (None, None, None)
     return {
         "date": datetime.now(UTC).isoformat(timespec="seconds"),
         "commit": quiet_output(["git", "rev-parse", "HEAD"]),
@@ -403,11 +506,24 @@ def add_common_arguments(parser, modes):
     parser.add_argument(
         "--gateway", default="http://localhost:8080", help="address of the Knative gateway"
     )
+    parser.add_argument("--jaeger", default="http://localhost:16686", help="Jaeger's query API")
     parser.add_argument(
         "--max-scale",
         type=positive_int,
         default=5,
         help="cap the pods per function, the same for every mode (R6, PF10)",
+    )
+
+
+def add_trace_check_arguments(parser):
+    parser.add_argument(
+        "--trace-sample",
+        type=int,
+        default=300,
+        help="orders per run whose traces are checked in Jaeger, 0 for all",
+    )
+    parser.add_argument(
+        "--trace-margin", type=int, default=15, help="seconds before checking the traces"
     )
 
 

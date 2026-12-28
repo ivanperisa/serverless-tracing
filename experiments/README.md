@@ -49,6 +49,8 @@ client/.venv/bin/pytest experiments/tests
 - **No leftovers.** A run starts once the previous revision's pods are gone, and all its earlier orders are in PostgreSQL. E1 and E3 also restart Jaeger before each run, because it keeps every trace in memory and has a 512 MiB limit.
 - **Rotating order.** Each repetition runs every mode once and starts with a different one, so a laptop that heats up doesn't favour a mode (R5).
 - **Checks.** A run that isn't comparable, for example because requests failed or Jaeger restarted, gets a warning in its result file. The analysis lists those runs first.
+- **Lost spans in E1 and E3.** After each run in a traced mode, the runner takes 300 random orders of the run from PostgreSQL and checks their traces in Jaeger. If spans are missing, the run gets a warning. E2 checks every order.
+- **Short failures.** A failed `kubectl` or `psql` call is tried again, so that a slow answer from the cluster doesn't end hours of measurements.
 
 ## Results
 

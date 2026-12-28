@@ -42,7 +42,7 @@ def query_prometheus(query, start, end, step):
         "/api/v1/namespaces/monitoring/services/prometheus-operated:9090/proxy"
         f"/api/v1/query_range?{parameters}"
     )
-    response = json.loads(common.output(["kubectl", "get", "--raw", path]))
+    response = json.loads(common.output(["kubectl", "get", "--raw", path], timeout=120))
     if response.get("status") != "success":
         raise common.ExperimentError(f"Prometheus rejected {query}: {response}")
     return response["data"]["result"]
@@ -128,8 +128,11 @@ def measure(args, host, mode, revisions, repetition, directory):
     load = common.load_summary(metrics)
     images = common.image_ids()
     stored = common.wait_for_orders(tag, load["accepted"], args.drain_timeout)
+    traces, trace_warning = common.check_traces(args, mode, tag)
 
     warnings = common.load_warnings(load)
+    if trace_warning:
+        warnings.append(trace_warning)
     if common.jaeger_state() != jaeger:
         warnings.append("Jaeger restarted during the run")
     # Prometheus scrapes every 15 to 30 s, so the last samples arrive later.
@@ -154,6 +157,7 @@ def measure(args, host, mode, revisions, repetition, directory):
             "steps": windows,
             "load": load,
             "stored_orders": stored,
+            "traces": traces,
             "prometheus": prometheus,
             "images": images,
             "warnings": warnings,
@@ -189,6 +193,7 @@ def parse_args():
     parser.add_argument("--prometheus-step", type=common.positive_int, default=5, help="seconds")
     parser.add_argument("--scrape-margin", type=int, default=45, help="seconds")
     parser.add_argument("--drain-timeout", type=common.positive_int, default=600, help="seconds")
+    common.add_trace_check_arguments(parser)
     return parser.parse_args()
 
 

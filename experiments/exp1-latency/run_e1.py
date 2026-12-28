@@ -112,15 +112,23 @@ def measure(args, host, mode, rate, repetition, directory):
         load = common.load_summary(metrics)
         stored = common.wait_for_orders(tag, load["accepted"], args.drain_timeout)
     execution = reader.result()
+    traces, trace_warning = common.check_traces(args, mode, tag)
 
     warnings = common.load_warnings(load)
+    if trace_warning:
+        warnings.append(trace_warning)
     if common.jaeger_state() != jaeger:
         warnings.append("Jaeger restarted during the run")
     for timer in ("order-api", "order-writer"):
-        # More calls than orders is normal: Kafka may deliver an order twice.
-        if execution[timer]["count"] < 0.99 * load["accepted"]:
+        count = execution[timer]["count"]
+        if count < 0.99 * load["accepted"]:
+            warnings.append(f"the {timer} timer covers {count} of {load['accepted']} orders")
+        # A few more calls than orders is normal: Kafka may deliver an order twice. Many more
+        # mean that the first read of a pod failed, so its timer includes the warm-up.
+        elif count > 1.02 * load["accepted"] + 10:
             warnings.append(
-                f"the {timer} timer covers {execution[timer]['count']} of {load['accepted']} orders"
+                f"the {timer} timer counted {count} calls for {load['accepted']} orders, "
+                "so it may include the warm-up"
             )
     common.write_json(
         directory / f"{name}.json",
@@ -132,6 +140,7 @@ def measure(args, host, mode, rate, repetition, directory):
             "load": load,
             "stored_orders": stored,
             "execution": execution,
+            "traces": traces,
             "images": common.image_ids(),
             "warnings": warnings,
         },
@@ -162,6 +171,7 @@ def parse_args():
     parser.add_argument("--warmup", type=common.duration, default="1m", help="discarded")
     parser.add_argument("--timer-interval", type=common.positive_int, default=15, help="seconds")
     parser.add_argument("--drain-timeout", type=common.positive_int, default=300, help="seconds")
+    common.add_trace_check_arguments(parser)
     return parser.parse_args()
 
 

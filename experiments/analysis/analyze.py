@@ -69,13 +69,23 @@ def table(header, rows):
     return "\n".join("| " + " | ".join(map(str, line)) + " |" for line in lines) + "\n"
 
 
-def verdict(values, target_met):
+def verdict(values, target_met, repetitions=None):
     values = [value for value in values if value is not None]
     if not values:
         return "No data"
     if not target_met(mean(values)):
         return "**Not met**"
+    if repetitions and len(values) < repetitions:
+        return f"Met in the {len(values)} of {repetitions} repetitions with data"
     return "Met" if all(map(target_met, values)) else "Met on average, not in every repetition"
+
+
+def kpi(values, repetitions, digits, unit, target_met):
+    """Return the Result and Verdict cells of a KPI row, with how many repetitions it covers."""
+    result = spread(values, digits, unit)
+    if values and len(values) < repetitions:
+        result += f", {len(values)} of {repetitions} repetitions"
+    return [result, verdict(values, target_met, repetitions)]
 
 
 # --- E1 -----------------------------------------------------------------------------------------
@@ -161,15 +171,16 @@ def report_e1(runs):
     )
     rows = []
     for (rate,), cell in sorted(group(runs, "rate").items()):
+        repetitions = len(group(cell, "repetition"))
         values = paired(cell, k1)
         rows.append(
             ["K1", rate, "uds overhead, both functions", "< 3 ms"]
-            + [spread(values, 3, " ms"), verdict(values, lambda value: value < 3)]
+            + kpi(values, repetitions, 3, " ms", lambda value: value < 3)
         )
         values = paired(cell, k1_without_publish)
         rows.append(
             ["K1", rate, "same, without order-api's Kafka publish", "< 3 ms"]
-            + [spread(values, 3, " ms"), verdict(values, lambda value: value < 3)]
+            + kpi(values, repetitions, 3, " ms", lambda value: value < 3)
         )
         baseline = [
             run["load"]["response_ms"]["p95"] for run in cell if run["mode"] == "none"
@@ -177,11 +188,10 @@ def report_e1(runs):
         valid = bool(baseline) and max(baseline) < 50
         for percentile in ("p50", "p90", "p95"):
             values = paired(cell, lambda modes, p=percentile: k3(modes, "otel-sync", p))
-            rows.append(
-                ["K3", rate, f"{percentile} reduction against otel-sync", "≥ 10 %"]
-                + [spread(values, 1, " %")]
-                + [verdict(values, lambda value: value >= 10) if valid else "none isn't < 50 ms"]
-            )
+            cells = kpi(values, repetitions, 1, " %", lambda value: value >= 10)
+            if not valid:
+                cells[1] = "none isn't < 50 ms"
+            rows.append(["K3", rate, f"{percentile} reduction against otel-sync", "≥ 10 %"] + cells)
         values = paired(cell, lambda modes: k3(modes, "otel-batch", "p95"))
         rows.append(
             ["K3", rate, "p95 reduction against otel-batch", "comparable"]
@@ -191,7 +201,7 @@ def report_e1(runs):
             values = paired(cell, lambda modes, name=function: k4(modes, name))
             rows.append(
                 ["K4", rate, f"{function}: otel-sync overhead removed", "≥ 50 %"]
-                + [spread(values, 1, " %"), verdict(values, lambda value: value >= 50)]
+                + kpi(values, repetitions, 1, " %", lambda value: value >= 50)
             )
     lines.append(table(["KPI", "req/s", "Measure", "Target", "Result", "Verdict"], rows))
     return lines
@@ -295,6 +305,28 @@ def sidecar_rss_peak(run):
     )
 
 
+def report_e3_steps(runs):
+    """Rows of K6's table: the mean over each constant-rate step, per rate and mode."""
+    by_mode = group(runs, "mode")
+    rows = []
+    for (mode,), cell in by_mode.items():
+        # Matched by rate, so that runs with different --rates don't get mixed up.
+        for rate in sorted({step["rate"] for run in cell for step in run["steps"]}):
+            row = [rate, mode]
+            for function in FUNCTIONS:
+                for query in ("concurrency", "desired_replicas", "replicas"):
+                    values = [
+                        average(revision(run, query, function), step["start"], step["end"])
+                        for run in cell
+                        for step in run["steps"]
+                        if step["rate"] == rate
+                    ]
+                    row.append(spread(values))
+            rows.append(row)
+    rows.sort(key=lambda row: (row[0], MODES.index(row[1])))
+    return rows
+
+
 def report_e3(runs):
     lines = ["## E3: resources and autoscaling (RQ3)\n"]
     by_mode = {
@@ -318,23 +350,7 @@ def report_e3(runs):
         )
     )
 
-    rows = []
-    for mode, cell in by_mode.items():
-        for index, step in enumerate(cell[0]["steps"]):
-            row = [step["rate"], mode]
-            for function in FUNCTIONS:
-                for query in ("concurrency", "desired_replicas", "replicas"):
-                    values = [
-                        average(
-                            revision(run, query, function),
-                            run["steps"][index]["start"],
-                            run["steps"][index]["end"],
-                        )
-                        for run in cell
-                    ]
-                    row.append(spread(values))
-            rows.append(row)
-    rows.sort(key=lambda row: (row[0], MODES.index(row[1])))
+    rows = report_e3_steps(runs)
     lines.append("K6, mean over each constant-rate step.\n")
     lines.append(
         table(

@@ -11,4 +11,5 @@ It writes `summary.md` with every KPI and its target to `experiments/results/ana
 
 - Every value is the mean over the repetitions, followed by the lowest and highest one.
 - K1, K3 and K4 compare modes **within** each repetition first, because those runs are close in time (R5).
-- A KPI is "Met" only if every repetition meets it.
+- A KPI is "Met" only if every repetition meets it. If a repetition has no usable value, the result says how many repetitions it covers.
+- E3's table matches steps by their rate, so runs with different `--rates` don't get mixed up.

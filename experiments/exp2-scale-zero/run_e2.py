@@ -7,18 +7,12 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
-from collections import Counter
 from pathlib import Path
 
-sys.path[:0] = [
-    str(Path(__file__).resolve().parents[1]),
-    str(Path(__file__).resolve().parents[2] / "scripts"),
-]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import common  # noqa: E402
-from smoke import EXPECTED_SPANS  # noqa: E402
+from common import completeness  # noqa: E402
 
 LOAD_SCRIPT = Path(__file__).with_name("burst.js")
 TRACED_MODES = ["otel-sync", "otel-batch", "uds"]
@@ -47,52 +41,6 @@ def pending_env(mode, delay_seconds):
             ("SLTRACE_BUFFER_CAPACITY", str(BUFFERED_SPANS)),
         ]
     return [], []  # otel-sync never holds a finished span.
-
-
-def jaeger_span_names(jaeger, trace_id):
-    """Return the names of a trace's spans, or an empty list if Jaeger doesn't have it."""
-    for attempt in range(5):
-        try:
-            with urllib.request.urlopen(f"{jaeger}/api/traces/{trace_id}", timeout=15) as response:
-                traces = json.load(response)["data"]
-            return [span["operationName"] for trace in traces for span in trace["spans"]]
-        except urllib.error.HTTPError as error:
-            if error.code == 404:
-                return []
-            problem = error
-        except OSError as error:
-            problem = error
-        time.sleep(2 * attempt)
-    # An unreachable Jaeger must not look like lost spans.
-    raise common.ExperimentError(f"Jaeger doesn't answer at {jaeger}: {problem}")
-
-
-def completeness(orders, spans_by_trace):
-    """Compare each accepted order's spans with the expected ones, counting each span once (R7)."""
-    missing = Counter()
-    complete = unexpected = 0
-    incomplete_orders = []
-    for order in orders:
-        received = Counter(spans_by_trace.get(order["trace_id"], []))
-        lost = [name for name in EXPECTED_SPANS if name not in received]
-        unexpected += sum(received.values()) - (len(EXPECTED_SPANS) - len(lost))
-        missing.update(lost)
-        if lost:
-            incomplete_orders.append({**order, "missing": lost})
-        else:
-            complete += 1
-    expected = len(orders) * len(EXPECTED_SPANS)
-    received_total = expected - missing.total()
-    return {
-        "expected_spans": expected,
-        "received_spans": received_total,
-        "span_delivery_rate": received_total / expected if expected else None,
-        "complete_traces": complete,
-        "request_completeness": complete / len(orders) if orders else None,
-        "missing_by_span": dict(missing),
-        "duplicate_or_unexpected_spans": unexpected,
-        "incomplete_orders": incomplete_orders,
-    }
 
 
 class LogFollower:
@@ -182,14 +130,15 @@ def crash_functions(timeout):
     nodes = [node["metadata"]["name"] for node in common.kubectl_json("get", "nodes")["items"]]
     killed = 0
     for node in nodes:  # In kind, each node is a Docker container with the node's name.
-        result = common.output(["docker", "exec", node, "sh", "-c", KILL_FUNCTIONS])
+        result = common.output(["docker", "exec", node, "sh", "-c", KILL_FUNCTIONS], attempts=1)
         killed += result.split().count("killed")
-    if killed < len(before):
-        raise common.ExperimentError(f"Killed {killed} function processes of {len(before)} pods")
+    if not killed:
+        raise common.ExperimentError("Found no function process to kill")
 
     def restarted():
+        # A pod that Knative removed in the meantime counts as done: it can't restart.
         now = function_restarts()
-        return all(now.get(pod, count) > count for pod, count in before.items())
+        return all(pod not in now or now[pod] > count for pod, count in before.items())
 
     common.poll("Kubernetes restarts the killed functions", restarted, timeout)
     return killed
@@ -233,7 +182,7 @@ def measure(args, host, case, mode, repetition, directory):
 
         def query_jaeger():
             traces = {order["trace_id"] for order in orders}
-            return {trace: jaeger_span_names(args.jaeger, trace) for trace in traces}
+            return {trace: common.jaeger_span_names(args.jaeger, trace) for trace in traces}
 
         images = common.image_ids()
         before_stop = stopped = killed = None
@@ -256,8 +205,14 @@ def measure(args, host, case, mode, repetition, directory):
         warnings.append(f"{len(requests) - len(orders)} of {len(requests)} requests failed")
     if common.jaeger_state() != jaeger:
         warnings.append("Jaeger restarted during the run and lost its traces")
-    if case != "scale-to-zero" and mode != "otel-sync" and before_stop == result["expected_spans"]:
-        warnings.append("no span was pending when the pods stopped, so this run doesn't test loss")
+    if case != "scale-to-zero" and mode != "otel-sync" and before_stop:
+        if before_stop == result["expected_spans"]:
+            warnings.append("no span was pending when the pods stopped, so this run tests nothing")
+        else:
+            warnings.append(
+                f"{before_stop} of {result['expected_spans']} spans were exported before the stop, "
+                "so only the rest was tested"
+            )
     common.write_json(
         directory / f"{name}.json",
         {
@@ -308,7 +263,6 @@ def parse_args():
     parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
     parser.add_argument("--requests", type=common.positive_int, default=200)
     parser.add_argument("--vus", type=common.positive_int, default=20)
-    parser.add_argument("--jaeger", default="http://localhost:16686")
     parser.add_argument(
         "--pending-delay",
         type=common.positive_int,
