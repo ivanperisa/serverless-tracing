@@ -7,8 +7,8 @@ Plan: [E3](../../docs/plan.md#e3-resource-consumption-and-autoscaling-rq3). KPIs
 **Workload:** a sustained, stepped, open arrival-rate load, by default 10, 25, 50, 75 and 100 req/s. With an open model, slower requests raise concurrency instead of lowering the rate. Knative uses a reduced per-pod concurrency target (PF10). Workload and autoscaling settings are identical for every mode (R6).
 
 ```bash
-k6 run experiments/exp3-resources/stepped.js
-RATES=5,10,20 STEP_DURATION=1m k6 run experiments/exp3-resources/stepped.js
+python3 experiments/exp3-resources/run_e3.py
+python3 experiments/exp3-resources/run_e3.py --rates 5,10,20 --step-duration 1m --runs 1
 ```
 
 **Measure, in Prometheus and Grafana:**
@@ -31,3 +31,13 @@ The Grafana dashboard **Serverless tracing** shows all of these. The Knative met
 - **K7:** integrate the active memory of all running function pods (function plus sidecar) over the measurement window in GB·s, divide by completed requests, and multiply by 100,000. `none` is the lower bound. The plan leaves out the queue-proxy, but every replica `uds` avoids also saves one, so without it `uds` looks slightly worse than it is. Report the queue-proxy's share next to K7. The dashboard shows it as a separate line.
 
 **Evaluate:** whether synchronous tracing increases execution time, concurrency and replicas, and whether the latency gains of `uds` justify the sidecar's cost.
+
+**Choices:**
+
+- **Cold starts:** `min-scale` is 1 for every mode, and 2 minutes at the lowest rate are discarded before each run (R6).
+- **Window:** K7 covers the whole run, including the short ramps. K6's table uses only the time at a constant rate.
+- **Units:** 1 GB is 10⁹ bytes and 1 MB is 10⁶ bytes.
+- **K5:** the highest RSS that any single sidecar reached in a run.
+- The runner queries Prometheus through the Kubernetes API, so no port-forward is needed. It stops if a metric is missing.
+- **Cap on pods:** at most 5 per function, the same for every mode. A run in which a function reaches the cap gets a warning, because the cap could then hide the extra replicas that K6 and K7 look for. If that happens, rerun with a higher `--max-scale`.
+- **Lost spans:** after each run in a traced mode, 300 random orders are checked in Jaeger (`--trace-sample`).

@@ -6,11 +6,11 @@ The plan lists each risk with its impact, likelihood and mitigation, in [section
 |---|---|---|
 | [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Answered, needs SC5. Start-up loss re-tested at integration | Platform, Sidecar, Client |
 | [R2: sidecar overhead](#r2-sidecar-overhead-under-load) | Open | Sidecar, Client |
-| [R3: baseline exporters](#r3-baseline-exporters-lose-less-than-expected) | Open | Client, Experiments |
+| [R3: baseline exporters](#r3-baseline-exporters-lose-less-than-expected) | Confirmed on the cluster, mitigated by decision 0005 | Client, Experiments |
 | [R4: Kafka hiding overhead](#r4-kafka-hides-the-tracing-overhead) | Measured, re-check in E1 | Pipeline |
-| [R5: measurement noise](#r5-measurement-noise) | Open | Experiments |
+| [R5: measurement noise](#r5-measurement-noise) | Mitigated | Experiments |
 | [R6: autoscaler defaults](#r6-autoscaler-defaults-hide-the-replica-effect) | Mitigated, provisional, see cold-start finding | Platform, Experiments |
-| [R7: late spans](#r7-late-spans-counted-as-lost) | Open | Experiments |
+| [R7: late spans](#r7-late-spans-counted-as-lost) | Mitigated, re-check at integration | Experiments |
 | [R8: dependent workstreams](#r8-dependent-workstreams) | Tracking | All |
 
 ## R1: container start and shutdown order
@@ -47,7 +47,20 @@ Times are relative to the trigger: the pod deletion, or the end of the last requ
 
 **Finding:** the queue-proxy drain from R1 also gives in-function exporters time to finish. How much `otel-batch` loses depends on whether the function flushes the OpenTelemetry SDK on SIGTERM.
 
-**Next:** measure what the baselines really lose before claiming that the sidecar improves on them. E2 also stops pods while spans are pending.
+**Finding (19 December): `otel-batch` flushes on SIGTERM in our containers.** We ran a small FastAPI app with our tracing client in `otel-batch` mode and an export delay of 300 s, sent 10 spans, and then SIGTERM. This was on Linux without Knative, with the pinned package versions.
+
+| Python process | Spans exported after SIGTERM |
+|---|---|
+| PID 1 in its own PID namespace, like the `ENTRYPOINT` in `functions/Dockerfile` | 10 of 10 |
+| Normal process | 0 of 10 |
+
+After its graceful shutdown, uvicorn raises SIGTERM again with the default handler. That ends a normal process immediately. Linux ignores it for PID 1, so Python exits normally and the SDK's exit handler exports what is left.
+
+So both of E2's cases may show no loss for `otel-batch`. In that case, `uds` can match it on K2 but not beat it. The sidecar should still have an advantage when the function ends **without** a clean SIGTERM, such as a crash or running out of memory, because the spans are already outside its process. The plan doesn't include that case, so adding it needs a decision by the team.
+
+**Confirmed on the cluster (28 December):** in a trial of E2 with 20 orders per run, `otel-batch` with an export delay of 300 s had 0 of 80 spans in Jaeger before the pods were deleted, and 80 of 80 after. The sidecar behaved the same. So the plan's two cases give a tie on K2.
+
+**Mitigation:** E2 has a third case, in which the function process is killed with SIGKILL while its spans are pending ([decision 0005](decisions/0005-e2-crash-case.md)).
 
 ## R4: Kafka hides the tracing overhead
 
@@ -72,7 +85,11 @@ Each range runs from the lowest to the highest of the three runs. The response t
 
 ## R5: measurement noise
 
-**Next:** choose the reference machine, with 16 GB of RAM or more. Decide whether E1 uses `min-scale: "1"` to avoid cold starts. If it does, set it in `deploy/functions/base/` so that every mode gets it.
+**Done so far:** the E1 and E3 runners deploy every mode with `min-scale: "1"`, discard a warm-up, rotate the order of the modes, and restart Jaeger before each run. The setting isn't in `deploy/functions/base/`, because E2 needs scale-to-zero. The runners add it to every mode in the same way.
+
+**Reference machine:** Ioana's laptop, Windows 11 with WSL2 and 15 GB for Docker. All three experiments ran there in a trial on 28 December. All final runs use it.
+
+**Finding (28 December):** in E1's trial, the mean Kafka publish in `order-api` varied between 1.12 and 1.48 ms from one mode to the next. That is more than the overhead of `uds`, which made K1 come out negative. The analysis also reports K1 without the publish, and the client benchmark (CL7) gives the send time directly.
 
 ## R6: autoscaler defaults hide the replica effect
 
@@ -83,12 +100,13 @@ Each range runs from the lowest to the highest of the three runs. The response t
 **Next:**
 
 - E1 and E3 must start from warm pods, or discard the scale-up period. `min-scale` or a warm-up phase in k6 would do it, with the same setting for every mode (R5).
-- Consider capping the burst with `autoscaling.knative.dev/max-scale`, or a higher panic threshold. On a laptop, 28 pods also costs memory.
+- ~~Consider capping the burst with `autoscaling.knative.dev/max-scale`.~~ Done: the runners set `max-scale` 5 for every mode. In E2's trial, without a cap, a burst of 20 requests from zero started 13 pods per function.
+- **Finding (28 December, E3 trial at 5 and 10 req/s):** observed concurrency was 0.02–0.10 per pod, and no mode needed more than one pod. The replica effect, if any, can only show at E3's higher rates.
 - At integration, measure each mode's request duration on the cluster and check that the target makes the replica effect visible.
 
 ## R7: late spans counted as lost
 
-**Next:** choose the margin between the last order reaching PostgreSQL and the Jaeger query (E2).
+**Done so far:** E2 queries Jaeger 30 s after every accepted order is in PostgreSQL and the pods that held its spans are gone. Each expected span counts once, even if Kafka delivers an order twice.
 
 ## R8: dependent workstreams
 
