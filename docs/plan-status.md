@@ -9,7 +9,7 @@ The implementation status of every ID in the [technical plan](plan.md). Update a
 | Not started | Nothing exists yet |
 | Open | Needs a choice that the plan leaves to a workstream |
 
-Last updated: 28 December 2026.
+Last updated: 29 December 2026.
 
 ## Tracing client (CL), WS-client
 
@@ -19,7 +19,7 @@ Last updated: 28 December 2026.
 | CL2 | Done | `client/src/sltrace/tracer.py` | A span opened inside another nests under it in every mode. An explicit `traceparent` wins. The functions add their child spans in PL1, PL3 and PL4. |
 | CL3 | Done | `client/src/sltrace/tracer.py` | Tested against `contract/examples/` |
 | CL4 | Done | `client/src/sltrace/tracer.py` | |
-| CL5 | Skeleton | `Tracer.dropped` | Counted but not reported anywhere |
+| CL5 | Done | `client/src/sltrace/tracer.py` | In `uds` mode, the function logs `msg="client span counts" service=... dropped=N` when it exits, also when N is 0. E2 saves these logs. A function killed with SIGKILL (E2's crash case) can't log its count. |
 | CL6 | Done | `client/src/sltrace/tracer.py`, `client/src/sltrace/_otel.py` | All four modes are implemented. The OTel modes use SDK defaults, an always-on sampler and OTLP/HTTP. `make smoke` passes in both OTel modes. |
 | CL7 | Done | `client/bench/send_path.py` | Run by hand with `client/.venv/bin/python client/bench/send_path.py`. Prints p50, p99 and mean per span and for JSON encoding alone, and the per-request estimate against K1. Results are in R2 in `docs/risks.md`. |
 
@@ -77,7 +77,7 @@ Last updated: 28 December 2026.
 | PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. Also checks pinned versions and the WSL setup. |
 | PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is pinned. |
 | PF8 | Skeleton | `experiments/common.py` | Every experiment writes a `metadata.json` with the commit, machine, Docker memory and date. Not yet used for a final run. |
-| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. Span counts wait for CL5 and SC6. |
+| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. The client's dropped-span count is in the function's shutdown log (CL5). The sidecar's counts wait for SC6. |
 | PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). The final choice is made at integration. |
 
 ## KPIs (K) and experiments (E), WS-experiments
