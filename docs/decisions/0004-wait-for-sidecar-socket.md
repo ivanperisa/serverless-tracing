@@ -1,6 +1,6 @@
 # 0004: The function waits for the sidecar's socket before serving
 
-Status: Proposed, on hold. The start-up test used a Python stand-in for both the function and the sidecar. With the real containers, the race hasn't cost any spans so far (see [Re-test](#re-test-with-the-real-containers)). Recommendation: reject this if the full rehearsal on the reference machine also loses no spans at start-up, and otherwise implement it.
+Status: Proposed, on hold. The start-up test used a Python stand-in for both the function and the sidecar. With the real containers, the race hasn't cost any spans so far (see [Re-test](#re-test-with-the-real-containers)). Recommendation: reject this if the final runs of E2 also lose no spans at start-up, and otherwise implement it.
 
 ## Context
 
@@ -27,7 +27,7 @@ On 30 December, one repetition of E2 ran on Jonathan's laptop with the real func
 | pending | 7 | 80 of 80 | 0 |
 | crash | 7 | 80 of 80 | Unknown, because the functions were killed |
 
-So no span was lost at start-up. This is one machine and one run per case, and it doesn't show how close the race was. The rehearsal on the reference machine repeats it: `unavailable` has to be 0 in E2's first two cases, and the sidecars have to receive every span in the crash case.
+So no span was lost at start-up. This is one machine and one run per case, and it doesn't show how close the race was. The final runs repeat it on the same machine: `unavailable` has to be 0 in E2's first two cases, and the sidecars have to receive every span in the crash case.
 
 ## Decision
 

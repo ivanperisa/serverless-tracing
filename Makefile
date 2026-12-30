@@ -69,6 +69,10 @@ $(VENV)/.installed: client/pyproject.toml experiments/requirements.txt
 	$(VENV)/bin/pip install --quiet -e 'client[dev]' -r experiments/requirements.txt
 	touch $@
 
+.PHONY: experiments
+experiments: $(VENV)/.installed ## Run E1, E2 and E3 unattended with the final settings (about 12.5 hours)
+	experiments/run_all.sh
+
 .PHONY: analyze
 analyze: $(VENV)/.installed ## Write the results and figures, e.g. make analyze RESULTS=experiments/results/e1-... (default: the newest)
 	$(VENV)/bin/python experiments/analysis/analyze.py $(RESULTS)

@@ -14,6 +14,8 @@ The plan leaves some settings to the workstreams. Others came up while we built 
 | `max-scale` | 5 per function | Without a cap, a burst of 20 requests started 13 pods per function. An E3 run gets a warning if Knative wanted more. |
 | Rates in E3 | 10, 25, 50, 75, 100 and 150 req/s | Up to 100 req/s, no mode needs a second pod, so E3 couldn't show the replica effect (R6). See the trials below. |
 | Jaeger's memory limit | 1 GiB instead of 512 MiB, in every mode | Jaeger keeps every trace in memory and loses them all when it reaches the limit. With 150 req/s, a run has about 52,000 traces, and 48,500 needed 381 MB. |
+| Reference machine (R5) | Jonathan's laptop instead of Ioana's | Every trial on 30 December ran on it, so the settings fit it, and it's free for the 12.5 hours that the runs take |
+| Sidecar settings (SC8) | The defaults: batches of 100 spans, flushed every 1 s, a buffer of 1,000 spans and 3 retry attempts | In the trials on 30 December, they lost no spans at up to 200 req/s, with at most 8.2 MB of memory. Other values couldn't do better on K2, and K5 is met by far. |
 | Repetitions | 4 in E1 and E3, 3 in E2 | Every mode then takes every position in the order once (R5) |
 | Pipeline | `order-api` and `order-writer` only | The extension in issue #11 would change the expected spans, and there is no time to repeat the trials |
 | "Comparable" latency in K3 | p95 of `uds` at most 10 % higher than that of `otel-batch` | The plan gives no number. 10 % is also K3's threshold against `otel-sync`. |
@@ -39,7 +41,7 @@ The target stays at 1.
 
 ## Consequences
 
-- E3 can show the replica effect. At 150 req/s, `otel-sync` is close to the threshold for a second pod, so the rehearsal on the reference machine has to confirm it.
+- E3 can show the replica effect. At 150 req/s, `otel-sync` is close to the threshold for a second pod, so the final runs have to confirm it.
 - The report has to show E3 per rate, because the answer changes: in the trials, `uds` used more memory than `otel-sync` up to 100 req/s, and less than half as much at 100 to 200 req/s.
 - E3 shows at most 5 replicas per function. If Knative wants more, repeat E3 with a higher cap for every mode. In the trial, it wanted at most 5.
 - E1 takes about 4.8 hours of load instead of 3.6, and E3 4 hours instead of 2.6.

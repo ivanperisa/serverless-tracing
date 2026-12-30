@@ -99,7 +99,7 @@ Each range runs from the lowest to the highest of the three runs. The response t
 
 **Done so far:** the E1 and E3 runners deploy every mode with `min-scale: "1"`, discard a warm-up, rotate the order of the modes, and restart Jaeger before each run. The setting isn't in `deploy/functions/base/`, because E2 needs scale-to-zero. The runners add it to every mode in the same way.
 
-**Reference machine:** Ioana's laptop, Windows 11 with WSL2 and 15 GB for Docker. All three experiments ran there in a trial on 28 December. All final runs use it.
+**Reference machine:** Jonathan's laptop, an Intel Core i7-1165G7 with 8 threads and 16 GB of memory, Ubuntu 24.04 with native Docker. All final runs use it. Until 30 December, the plan was to use Ioana's laptop (Windows 11 with WSL2), where a trial of all three experiments ran on 28 December. Results from the two machines can't be mixed.
 
 **Finding (30 December): another program on the laptop can change a result completely.** In an E3 trial, something outside the cluster used the CPU during the `otel-sync` run. The load average reached 28, against less than 4 in the other modes. The run took 5 pods and had a p95 of 52.8 ms. Repeated on the quiet laptop, `otel-sync` needed 1 pod, with a p95 of 10.3 ms. The only warning was about the cap on pods. During the final runs, nothing else may run on the reference machine, and a run that is far off the other repetitions has to be repeated.
 
@@ -136,7 +136,7 @@ Each range runs from the lowest to the highest of the three runs. The response t
   | 200 | `uds` | 0.39 | 1 | 1 | about 120, falls behind |
 
   `uds` lost none of 193,996 spans. `order-api` briefly had 5 pods with `otel-sync`. Knative never wanted more than 5, so the cap didn't hide any. At 200 req/s, `order-writer` can't keep up in either mode, because Kafka delivers one message at a time, so that rate measures the Kafka consumer as well.
-- **Proposed:** E3 also runs at 150 req/s, the target stays at 1, and Jaeger's memory limit rises to 1 GiB for every mode ([decision 0007](decisions/0007-experiment-settings.md)). The rehearsal on the reference machine has to confirm the effect.
+- **Proposed:** E3 also runs at 150 req/s, the target stays at 1, and Jaeger's memory limit rises to 1 GiB for every mode ([decision 0007](decisions/0007-experiment-settings.md)). The final runs have to confirm the effect.
 
 ## R7: late spans counted as lost
 

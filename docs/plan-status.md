@@ -34,7 +34,7 @@ Last updated: 30 December 2026.
 | SC5 | Done | `sidecar/cmd/sidecar/main.go` | Unit tests cover spans written after SIGTERM, also while the buffer is full. In an E2 trial on 30 December, the sidecar delivered 80 of 80 spans in every case. R1's test with a request in flight used a stand-in for the sidecar. |
 | SC6 | Done | `sidecar/cmd/sidecar/main.go` | At shutdown, the sidecar logs `msg="sidecar span counts" received=N exported=N dropped=N`. The runners save these logs, and the analysis compares the counts with the expected spans. |
 | SC7 | Done | `sidecar/Dockerfile`, `deploy/functions/overlays/uds/` | Static binary on distroless, bounded buffer, 64 MiB limit. Peak RSS was under 20 MB at up to 2,000 spans/s outside the cluster (R2 in `docs/risks.md`). K5 is measured in E3. |
-| SC8 | Open | `sidecar/cmd/sidecar/main.go` | The variables and defaults are in [architecture.md](architecture.md#sidecar-settings). The variables work, but the final values aren't chosen yet: the defaults are provisional until the preliminary tests (plan section 3). `--sidecar-env` sets them for a test series. |
+| SC8 | Open | `sidecar/cmd/sidecar/main.go` | The variables and defaults are in [architecture.md](architecture.md#sidecar-settings). The trials on 30 December were the preliminary tests (plan section 3), and decision 0007 (proposed) keeps the defaults. `--sidecar-env` sets them for a test series. |
 
 ## Trace context (CTX)
 
@@ -84,9 +84,9 @@ Last updated: 30 December 2026.
 
 | ID | Status | Where | Notes |
 |---|---|---|---|
-| E1 | Skeleton | `experiments/exp1-latency/`, `experiments/analysis/` | Short trials on the cluster on 28 and 30 December, the second with an interruption and `--resume`. Needs a full rehearsal, then the final runs. |
-| E2 | Skeleton | `experiments/exp2-scale-zero/`, `experiments/analysis/` | Three cases, the third from decision 0005. All three passed a trial on the cluster on 30 December, with 1 run and 20 orders per mode. Needs a full rehearsal, then the final runs. |
-| E3 | Skeleton | `experiments/exp3-resources/`, `experiments/analysis/` | One full repetition at 10–100 req/s on 30 December, on Jonathan's laptop. `uds` lost none of 138,596 spans, but no mode needed a second pod (R6). Decision 0007 (proposed) adds 150 req/s, where `otel-sync` did. Needs a rehearsal on the reference machine, then the final runs. |
+| E1 | Skeleton | `experiments/exp1-latency/`, `experiments/analysis/` | Short trials on the cluster on 28 and 30 December, the second with an interruption and `--resume`. Waits for the final runs. |
+| E2 | Skeleton | `experiments/exp2-scale-zero/`, `experiments/analysis/` | Three cases, the third from decision 0005. All three passed a trial on the cluster on 30 December, with 1 run and 20 orders per mode. Waits for the final runs. |
+| E3 | Skeleton | `experiments/exp3-resources/`, `experiments/analysis/` | One full repetition at 10–100 req/s on 30 December, on Jonathan's laptop. `uds` lost none of 138,596 spans, but no mode needed a second pod (R6). Decision 0007 (proposed) adds 150 req/s, where `otel-sync` did. Waits for the final runs. |
 | K1 | Skeleton | `experiments/analysis/analyze.py` | Also reported without the Kafka publish (R5). Waits for the final runs. |
 | K2 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
 | K3 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
