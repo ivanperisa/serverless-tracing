@@ -30,6 +30,21 @@ The shutdown test on Knative 1.24 (`make shutdown-test`) showed this order:
 
 At start-up, nothing orders the two containers either. On a cold start, the first request can reach the function before the sidecar is listening, and its spans are dropped and counted (CL4, CL5). This was measured with a Python probe in place of the sidecar. [Decision 0004](decisions/0004-wait-for-sidecar-socket.md) proposes a fix, but it waits for a re-test with the Go sidecar.
 
+## Sidecar settings
+
+Environment variables on the sidecar container (SC8, PF4). The defaults are in `sidecar/cmd/sidecar/main.go`. They are provisional until preliminary tests choose the final values.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SLTRACE_BATCH_SIZE` | `100` | Spans per batch. At most the buffer capacity. |
+| `SLTRACE_FLUSH_INTERVAL` | `1s` | Time after which an incomplete batch is exported |
+| `SLTRACE_BUFFER_CAPACITY` | `1000` | Spans that can wait for export, besides the current batch |
+| `SLTRACE_RETRY_ATTEMPTS` | `3` | Retries after a failed export, before the batch is dropped. `0` turns retries off. |
+| `SLTRACE_RETRY_DELAY` | `100ms` | Wait before each retry |
+| `SLTRACE_SHUTDOWN_QUIET_PERIOD` | `250ms` | How long the socket must be quiet after SIGTERM before the sidecar flushes and exits |
+
+Durations need a unit, such as `100ms` or `300s`. The sidecar logs a warning and uses the default if a value isn't valid. It logs the values it uses when it starts.
+
 ## Trace context
 
 The context crosses Kafka as described in [CTX1–CTX3](plan.md#45-trace-context-propagation-ctx). We checked which header carries it. For a Kafka message with a `traceparent` header, a KafkaSource delivered these HTTP headers to the function:

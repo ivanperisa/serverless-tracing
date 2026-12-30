@@ -29,8 +29,7 @@ func NewExporter(ctx context.Context, endpoint string) (*Exporter, error) {
 	client := otlptracehttp.NewClient(
 		otlptracehttp.WithEndpointURL(strings.TrimRight(endpoint, "/")+"/v1/traces"),
 		otlptracehttp.WithTimeout(5*time.Second),
-		// TODO(SC4, SC8): the retry policy is chosen by preliminary testing and set
-		// through environment variables. Until then a failed export is dropped.
+		// The caller retries (SC4), with a policy from environment variables (SC8).
 		otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false}),
 	)
 	if err := client.Start(ctx); err != nil {
