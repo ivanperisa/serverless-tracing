@@ -1,6 +1,6 @@
 # 0004: The function waits for the sidecar's socket before serving
 
-Status: Proposed, on hold. The start-up test used a Python stand-in for both the function and the sidecar. The real function starts slower and the Go sidecar faster, so the race may not happen with them. Re-test with the real function and Go sidecar at integration on 22 December, then decide with the Client and Sidecar workstreams.
+Status: Proposed, on hold. The start-up test used a Python stand-in for both the function and the sidecar. With the real containers, the race hasn't cost any spans so far (see [Re-test](#re-test-with-the-real-containers)). Recommendation: reject this if the full rehearsal on the reference machine also loses no spans at start-up, and otherwise implement it.
 
 ## Context
 
@@ -16,6 +16,18 @@ We tried three fixes on Knative 1.24:
 | Native sidecar: an init container with `restartPolicy: Always`, which Kubernetes starts before and stops after the main container | Not possible: Knative's webhook rejects `restartPolicy` on any container, and no feature flag allows it |
 | Readiness probe on the sidecar, with the `multi-container-probing` flag | Accepted, but no effect: on a cold start, the activator routes as soon as the queue-proxy reports the function ready, so the first request still came 61–108 ms too early |
 | The function opens its HTTP port only once the socket exists | Fixed: the first request came 36–59 ms **after** the sidecar was listening in all 4 runs, and cold starts weren't slower (1.4–2.1 s with and without) |
+
+## Re-test with the real containers
+
+On 30 December, one repetition of E2 ran on Jonathan's laptop with the real functions and the Go sidecar. Each of the three cases began with a burst of 20 orders after both functions had scaled to zero.
+
+| Case | `uds` pods started from zero | Spans the sidecars received | Client's `unavailable` count |
+|---|---|---|---|
+| scale-to-zero | 7 | 80 of 80 | 0 |
+| pending | 7 | 80 of 80 | 0 |
+| crash | 7 | 80 of 80 | Unknown, because the functions were killed |
+
+So no span was lost at start-up. This is one machine and one run per case, and it doesn't show how close the race was. The rehearsal on the reference machine repeats it: `unavailable` has to be 0 in E2's first two cases, and the sidecars have to receive every span in the crash case.
 
 ## Decision
 

@@ -60,17 +60,17 @@ def time_json(n: int) -> list[int]:
     return samples
 
 
-def report(label: str, samples: list[int]) -> tuple[float, float]:
+def summarize(samples: list[int]) -> dict[str, float]:
+    """Return microseconds."""
     q = statistics.quantiles(samples, n=100)
-    p50, p99, mean = q[49] / 1000, q[98] / 1000, statistics.fmean(samples) / 1000
-    print(f"{label}: p50 {p50:.1f} us, p99 {p99:.1f} us, mean {mean:.1f} us")
-    return mean, p99
+    return {"p50": q[49] / 1000, "p99": q[98] / 1000, "mean": statistics.fmean(samples) / 1000}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--spans", type=int, default=10000)
-    parser.add_argument("--per-request", type=int, default=3, help="spans per request")
+    parser.add_argument("--per-request", type=int, default=4, help="spans per order")
+    parser.add_argument("--json", action="store_true", help="print one JSON object instead")
     args = parser.parse_args()
 
     # Not the default temp dir: Unix socket paths are limited to about 100 characters.
@@ -82,13 +82,27 @@ def main() -> None:
     try:
         tracer = Tracer("bench", mode=Mode.UDS, socket_path=socket_path)
         time_spans(tracer, receiver, WARMUP)
-        span_mean, span_p99 = report("span", time_spans(tracer, receiver, args.spans))
+        span = summarize(time_spans(tracer, receiver, args.spans))
         time_json(WARMUP)
-        report("json.dumps", time_json(args.spans))
+        encoding = summarize(time_json(args.spans))
         k = args.per_request
+        result = {
+            "spans": args.spans,
+            "span_us": span,
+            "json_us": encoding,
+            "spans_per_order": k,
+            "per_order_mean_ms": k * span["mean"] / 1000,
+            "per_order_p99_ms": k * span["p99"] / 1000,
+            "dropped": tracer.dropped,
+        }
+        if args.json:
+            print(json.dumps(result))
+            return
+        for label, values in (("span", span), ("json.dumps", encoding)):
+            print(f"{label}: " + ", ".join(f"{name} {us:.1f} us" for name, us in values.items()))
         print(
-            f"per request, {k} spans: mean {k * span_mean / 1000:.3f} ms, "
-            f"p99 {k * span_p99 / 1000:.3f} ms (K1: < {K1_MS} ms)"
+            f"per order, {k} spans: mean {result['per_order_mean_ms']:.3f} ms, "
+            f"p99 {result['per_order_p99_ms']:.3f} ms (K1: < {K1_MS} ms)"
         )
         print(f"dropped: {tracer.dropped}")
     finally:

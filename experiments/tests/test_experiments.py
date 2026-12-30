@@ -1,5 +1,7 @@
 """Run with: client/.venv/bin/pytest experiments/tests"""
 
+import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -136,17 +138,23 @@ def test_k7_integrates_function_and_sidecar_memory():
     assert analyze.k7(run, "function", "sidecar") == pytest.approx(3000)
 
 
-def test_e3_warns_when_a_function_reaches_the_cap():
+@pytest.mark.parametrize(("wanted", "warned"), [("5", False), ("9", True)])
+def test_e3_warns_only_when_knative_wanted_more_pods_than_the_cap(wanted, warned):
     def series(revision, values):
         return {"metric": {"kn_revision_name": revision}, "values": [[0, v] for v in values]}
 
     prometheus = {
-        "desired_replicas": [series("api-1", ["1", "5"]), series("writer-1", ["1", "2"])],
-        "replicas": [series("api-1", ["1", "4"]), series("old-revision", ["9"])],
+        "desired_replicas": [
+            series("api-1", ["1", wanted]),
+            series("writer-1", ["1", "2"]),
+            series("old-revision", ["9"]),
+        ],
+        "replicas": [series("api-1", ["1", "5"])],
     }
     revisions = {"order-api": "api-1", "order-writer": "writer-1"}
     warnings = run_e3.capped_functions(prometheus, revisions, 5)
-    assert len(warnings) == 1 and warnings[0].startswith("order-api")
+    assert bool(warnings) == warned
+    assert all("order-api" in warning for warning in warnings)
 
 
 def test_poll_retries_after_a_failed_call(monkeypatch):
@@ -163,13 +171,133 @@ def test_poll_retries_after_a_failed_call(monkeypatch):
 
 
 def test_crash_counts_a_removed_pod_as_restarted(monkeypatch):
-    calls = iter([{"a": 0, "b": 0}, {"a": 1}])  # Pod b scaled down after the kill.
-    monkeypatch.setattr(run_e2, "function_restarts", lambda: next(calls))
+    # Pod b scaled down after the kill.
+    calls = iter([{"a": (0, True), "b": (0, True)}, {"a": (1, True)}])
+    monkeypatch.setattr(run_e2, "function_containers", lambda: next(calls))
     monkeypatch.setattr(
         common, "kubectl_json", lambda *_: {"items": [{"metadata": {"name": "node"}}]}
     )
     monkeypatch.setattr(common, "output", lambda *_, **__: "killed\nkilled\n")
     assert run_e2.crash_functions(timeout=5) == 2
+
+
+def function_pod(name, state, restarts):
+    status = {"name": "function", "restartCount": restarts, "state": {state: {}}}
+    return {"metadata": {"name": name}, "status": {"containerStatuses": [status]}}
+
+
+def test_crash_waits_until_the_function_runs_again(monkeypatch):
+    states = [("running", 0), ("running", 0), ("terminated", 0), ("waiting", 1), ("running", 1)]
+    pods = iter([[function_pod("a", *state)] for state in states])
+    monkeypatch.setattr(common, "function_pods", lambda: next(pods))
+    monkeypatch.setattr(
+        common, "kubectl_json", lambda *_: {"items": [{"metadata": {"name": "node"}}]}
+    )
+    monkeypatch.setattr(common, "output", lambda *_, **__: "killed\n")
+    monkeypatch.setattr(common.time, "sleep", lambda _: None)
+    assert run_e2.crash_functions(timeout=60) == 1
+    assert next(pods, None) is None  # It looked until the last state.
+
+
+def write_logs(directory, **logs):
+    for name, text in logs.items():
+        pod, container = name.split("_")
+        (directory / f"{pod}.{container}.0.log").write_text(text)
+
+
+CLIENT = 'msg="client span counts" service=order-api dropped={} unavailable={} full=0 resent=7\n'
+SIDECAR = "2026/12/30 INFO sidecar span counts received={} exported={} dropped=0\n"
+
+
+def test_span_counts_add_up_over_pods(tmp_path):
+    write_logs(
+        tmp_path,
+        a_function="INFO: started\n" + CLIENT.format(3, 3),
+        a_sidecar=SIDECAR.format(17, 17),
+        b_function=CLIENT.format(0, 0),
+        b_sidecar=SIDECAR.format(18, 18),
+    )
+    counts = common.span_counts(tmp_path, orders=10)
+    assert counts["expected"] == 40
+    assert counts["client"] == {"dropped": 3, "unavailable": 3, "full": 0, "resent": 14}
+    assert counts["sidecar"]["received"] == 35
+    assert counts["unexplained"] == 2
+    assert len(common.span_count_warnings(counts)) == 2
+
+
+def test_a_killed_container_has_unknown_counts(tmp_path):
+    write_logs(tmp_path, a_function="INFO: started\n", a_sidecar=SIDECAR.format(40, 40))
+    counts = common.span_counts(tmp_path, orders=10)
+    assert counts["containers_without_counts"] == ["a.function.0"]
+    assert counts["client"] == {} and counts["unexplained"] is None
+
+
+def test_incomplete_counts_are_shown_as_a_lower_bound(tmp_path):
+    # In E2's crash case, the restarted function logs counts, but the killed one can't.
+    write_logs(tmp_path, a_sidecar=SIDECAR.format(40, 40), a_function="INFO: killed\n")
+    (tmp_path / "a.function.1.log").write_text(CLIENT.format(0, 0))
+    counts = common.span_counts(tmp_path, orders=10)
+    row = analyze.report_span_counts([("crash", counts)])[-1].splitlines()[2]
+    assert row == "| crash | 40 | ≥ 0 | ≥ 0 | ≥ 7 | 40 | 40 | 0 | unknown | 1 |"
+
+
+@pytest.fixture
+def series(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "RESULTS_DIR", tmp_path)
+    facts = {"commit": "abc", "uncommitted_changes": [], "machine": "m", "docker_memory_bytes": 1}
+    monkeypatch.setattr(common, "metadata", lambda: {"date": "today", **facts})
+
+    def start(resume=None, **settings):
+        return common.Series("e1", argparse.Namespace(resume=resume, **settings))
+
+    return start, facts
+
+
+def test_a_failed_run_does_not_end_the_series(series):
+    first = series[0](rates=[10, 30])
+    with first.attempt("a"):
+        raise common.ExperimentError("one slow pod")
+    with first.attempt("b"):
+        common.write_json(first.directory / "b.json", {})
+    assert first.failed == ["a"] and first.done("b") and not first.done("a")
+    [failure] = (first.directory / "failures.jsonl").read_text().splitlines()
+    assert json.loads(failure)["run"] == "a"
+    with pytest.raises(common.SeriesAborted, match="--resume"):
+        first.finish()
+
+
+def test_repeated_failures_abort_even_inside_another_attempt(series):
+    first = series[0]()
+    with pytest.raises(common.SeriesAborted):
+        for _ in range(3):
+            with first.attempt("mode"):  # E1 has one attempt per mode around those per rate.
+                with first.attempt("rate"):
+                    raise common.ExperimentError("no cluster")
+
+
+def test_resume_uses_the_first_settings_and_the_same_commit(series):
+    start, facts = series
+    first = start(rates=[10, 30])
+    second = start(resume=first.directory, rates=[99])
+    assert second.args.rates == [10, 30] and second.directory == first.directory
+    facts["commit"] = "def"
+    with pytest.raises(common.ExperimentError, match="commit"):
+        start(resume=first.directory, rates=[10, 30])
+
+
+def test_wrong_cluster_is_refused(monkeypatch):
+    monkeypatch.setattr(common, "output", lambda *_, **__: "k3d-other\n")
+    with pytest.raises(common.ExperimentError, match="kind-sltrace"):
+        common.check_context()
+
+
+def test_sidecar_settings_only_reach_uds():
+    parser = argparse.ArgumentParser()
+    common.add_common_arguments(parser, common.MODES, runs=4)
+    args = parser.parse_args(["--sidecar-env", "SLTRACE_BATCH_SIZE=512"])
+    assert args.runs == 4
+    assert common.sidecar_env(args, "uds") == [("SLTRACE_BATCH_SIZE", "512")]
+    assert common.sidecar_env(args, "otel-batch") == []
 
 
 def test_kpi_shows_missing_repetitions():
@@ -180,10 +308,13 @@ def test_kpi_shows_missing_repetitions():
 
 def test_e3_steps_are_matched_by_rate():
     def run(rates, value):
-        steps = [{"rate": rate, "start": 10 * i, "end": 10 * i + 9} for i, rate in enumerate(rates)]
+        steps = [
+            {"rate": rate, "start": 120 * i, "end": 120 * i + 119} for i, rate in enumerate(rates)
+        ]
+        # The first 60 s of a step still show the previous rate, so they must not count.
         series = {
             "metric": {"kn_revision_name": "r"},
-            "values": [[t, str(value)] for t in range(0, 40)],
+            "values": [[t, str(value if t % 120 >= 60 else 100)] for t in range(0, 240)],
         }
         prometheus = {query: [series] for query in ("concurrency", "desired_replicas", "replicas")}
         return {
@@ -197,3 +328,51 @@ def test_e3_steps_are_matched_by_rate():
     rows = [line for line in analyze.report_e3_steps([run([10, 20], 1), run([20], 3)])]
     assert rows[0][:3] == [10, "none", "1.00"]
     assert rows[1][2].startswith("2.00")
+
+
+def test_every_figure_is_drawn(tmp_path, monkeypatch):
+    """Needs matplotlib, so this fails if experiments/requirements.txt isn't installed."""
+    monkeypatch.setattr(analyze, "overhead", lambda *_: 1.0)
+
+    def write(name, run):
+        directory = tmp_path / f"{run['experiment']}-test"
+        directory.mkdir(exist_ok=True)
+        (directory / f"{name}.json").write_text(json.dumps({"warnings": [], **run}))
+
+    def points(value, **labels):
+        return [{"metric": labels, "values": [[t, str(value)] for t in range(0, 130, 10)]}]
+
+    load = {"accepted": 1000, "response_ms": {"p50": 5.0, "p95": 7.0}}
+    for mode in common.MODES:
+        name = f"{mode}-run1"
+        common_fields = {"mode": mode, "run": 1, "load": load}
+        write(name, {"experiment": "e1", "rate": 10, **common_fields})
+        if mode != "none":
+            shares = {"span_delivery_rate": 1.0, "request_completeness": 1.0}
+            write(name, {"experiment": "e2", "case": "crash", **shares, **common_fields})
+        prometheus = {"replicas": points(1, kn_revision_name="api-1")}
+        prometheus["memory_bytes"] = [
+            series
+            for container in ("function", "sidecar", "queue-proxy")
+            for series in points(1e6, container=container)
+        ]
+        revisions = {"order-api": "api-1", "order-writer": "writer-1"}
+        e3 = {"start": 0, "prometheus": prometheus, "revisions": revisions}
+        write(name, {"experiment": "e3", **e3, **common_fields})
+
+    monkeypatch.setattr(
+        analyze,
+        "REPORTS",
+        {name: (lambda _: [], draw) for name, (_, draw) in analyze.REPORTS.items()},
+    )
+    out = tmp_path / "out"
+    directories = [str(path) for path in sorted(tmp_path.glob("e*-test"))]
+    monkeypatch.setattr(sys, "argv", ["analyze.py", *directories, "--out", str(out)])
+    analyze.main()
+    assert {path.name for path in out.glob("*.png")} == {
+        "e1-response-latency.png",
+        "e1-overhead.png",
+        "e2-completeness.png",
+        "e3-replicas.png",
+        "e3-footprint.png",
+    }

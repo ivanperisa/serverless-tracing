@@ -40,32 +40,41 @@ build: ## Build the images and load them into the cluster
 
 .PHONY: deploy
 deploy: ## Deploy the functions, e.g. make deploy MODE=none (none|otel-sync|otel-batch|uds)
+	@scripts/check-context.sh
 	kubectl apply -k deploy/functions/overlays/$(MODE)
 	kubectl wait ksvc --all -n functions --for=condition=Ready --timeout=180s
 
 .PHONY: deploy-eventing
 deploy-eventing: ## Connect Kafka to order-writer (needs up-kafka or up-full)
+	@scripts/check-context.sh
 	kubectl apply -f deploy/functions/eventing/kafka-source.yaml
 
 .PHONY: smoke
 smoke: ## Send an order through the pipeline and check its trace and database row (needs up-kafka and deploy-eventing)
+	@scripts/check-context.sh
 	python3 scripts/smoke.py
 
 .PHONY: shutdown-test
 shutdown-test: ## Test the container shutdown order for risk R1 (SCENARIO=in-flight|scale-to-zero)
+	@scripts/check-context.sh
 	SCENARIO=$(or $(SCENARIO),in-flight) deploy/tests/shutdown/run.sh
 
 .PHONY: startup-test
 startup-test: ## Test whether cold-start requests arrive before the sidecar listens (WAIT_FOR_SOCKET=5 to compare)
+	@scripts/check-context.sh
 	WAIT_FOR_SOCKET=$(or $(WAIT_FOR_SOCKET),0) RUNS=$(or $(RUNS),3) deploy/tests/shutdown/startup.sh
 
-$(VENV)/.installed: client/pyproject.toml
+$(VENV)/.installed: client/pyproject.toml experiments/requirements.txt
 	python$(PYTHON_VERSION) -m venv $(VENV)
-	$(VENV)/bin/pip install --quiet -e 'client[dev]'
+	$(VENV)/bin/pip install --quiet -e 'client[dev]' -r experiments/requirements.txt
 	touch $@
 
+.PHONY: analyze
+analyze: $(VENV)/.installed ## Write the results and figures, e.g. make analyze RESULTS=experiments/results/e1-... (default: the newest)
+	$(VENV)/bin/python experiments/analysis/analyze.py $(RESULTS)
+
 .PHONY: test
-test: test-client test-sidecar ## Run all unit tests
+test: test-client test-sidecar test-experiments ## Run all unit tests
 
 .PHONY: test-client
 test-client: $(VENV)/.installed
@@ -75,10 +84,14 @@ test-client: $(VENV)/.installed
 test-sidecar:
 	cd sidecar && go test -race ./...
 
+.PHONY: test-experiments
+test-experiments: $(VENV)/.installed
+	$(VENV)/bin/pytest experiments/tests
+
 .PHONY: lint
 lint: $(VENV)/.installed ## Run the formatters and linters in check mode
-	$(VENV)/bin/ruff check client functions scripts deploy/tests
-	$(VENV)/bin/ruff format --check client functions scripts deploy/tests
+	$(VENV)/bin/ruff check client functions scripts deploy/tests experiments
+	$(VENV)/bin/ruff format --check client functions scripts deploy/tests experiments
 	cd sidecar && test -z "$$(gofmt -l .)" && go vet ./...
 	scripts/check-versions.sh
 	scripts/validate-manifests.sh

@@ -1,0 +1,3 @@
+# For the figures of analysis/analyze.py. The runners need only the standard library.
+# Not in functions/requirements.txt, because that is installed in the function images.
+matplotlib==3.11.2

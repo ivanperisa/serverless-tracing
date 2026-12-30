@@ -35,9 +35,12 @@ The Grafana dashboard **Serverless tracing** shows all of these. The Knative met
 **Choices:**
 
 - **Cold starts:** `min-scale` is 1 for every mode, and 2 minutes at the lowest rate are discarded before each run (R6).
-- **Window:** K7 covers the whole run, including the short ramps. K6's table uses only the time at a constant rate.
+- **Window:** K7 covers the whole run, including the short ramps. K6's table uses only the time at a constant rate, without the first 60 s of each step: Knative averages concurrency over 60 s, so until then it still shows the previous rate.
+- **Rates:** 10, 25, 50, 75, 100 and 150 req/s. In trials, `otel-sync` needed more pods only from 150 req/s. At 200 req/s, `order-writer` can't keep up in any mode ([decision 0007](../../docs/decisions/0007-experiment-settings.md)).
 - **Units:** 1 GB is 10⁹ bytes and 1 MB is 10⁶ bytes.
+- **`order-writer`:** Kafka delivers to it one message at a time, because the topic has one partition. Its concurrency can't rise above about 1, so the replica effect shows mainly in `order-api`. If it can't keep up, orders wait in Kafka. The result records how long it needs to catch up after the load. In a trial, it fell behind at 150 req/s with `otel-sync`, but not with `uds`. K7 ends with the load, so it leaves out the memory used while catching up.
+- **Jaeger:** its peak memory is reported, because it restarts and loses its traces at 1 GiB.
 - **K5:** the highest RSS that any single sidecar reached in a run.
 - The runner queries Prometheus through the Kubernetes API, so no port-forward is needed. It stops if a metric is missing.
-- **Cap on pods:** at most 5 per function, the same for every mode. A run in which a function reaches the cap gets a warning, because the cap could then hide the extra replicas that K6 and K7 look for. If that happens, rerun with a higher `--max-scale`.
+- **Cap on pods:** at most 5 per function, the same for every mode. A run gets a warning if Knative wanted more pods than that, because the cap then hid replicas that K6 and K7 look for. If that happens, rerun every mode with a higher `--max-scale`.
 - **Lost spans:** after each run in a traced mode, 300 random orders are checked in Jaeger (`--trace-sample`).

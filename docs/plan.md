@@ -1,6 +1,6 @@
 # Technical plan
 
-This is our project proposal, *Reducing Latency and Cost in Serverless Tracing* (Group 20, 22 November 2026), written out as the specification for the code. It makes the same commitments as the submitted proposal and slides, and gives each one an ID that code, issues and pull requests can refer to.
+This is our project proposal, *Reducing Latency and Cost in Serverless Tracing* (Group 20, 22 November 2026), written out as the specification for the code. It makes the same commitments as the submitted proposal and slides, and gives each one an ID that code, issues and pull requests can refer to. Changes since then are in [decisions/](decisions/README.md). Two small ones have no record: the Experiments workstream moved from 25 Nov – 17 Dec to 18 Dec – 3 Jan, so the trials of the experiments came after the integration instead of during it, and R8 is rated High/Low instead of Medium/Medium.
 
 - **This file is the specification.** If the code disagrees with it, the code is wrong, unless a record in [decisions/](decisions/README.md) says otherwise.
 - **It changes only when the team agrees.** Record the reason in a decision record, and update this file in the same pull request.
@@ -90,7 +90,7 @@ A small Python library that the function imports.
 | CL1 | Reads the trace context from the `traceparent` header of the incoming request [9], or starts a new trace if there is none. |
 | CL2 | Measures spans for the function's work, for example a Kafka publish or a database insert. |
 | CL3 | Writes each finished span as one JSON message to a datagram socket on a shared in-memory volume, so that one message is exactly one span. |
-| CL4 | Sends without blocking. If the sidecar is unavailable or its buffer is full, the span is dropped instead of slowing the request. |
+| CL4 | Sends without blocking. If the sidecar is unavailable, the span is dropped instead of slowing the request. If the socket is full, the span waits in a small bounded buffer that a background thread empties, and is dropped if that is full too ([decision 0006](decisions/0006-client-resend-buffer.md)). |
 | CL5 | Counts dropped spans, so that experiments can report them. |
 | CL6 | Implements all four tracing modes (section 6), selected by `SLTRACE_MODE`. |
 | CL7 | The send path is benchmarked, including the time spent on JSON encoding. If JSON turns out too slow, switch to a binary format (R2). |

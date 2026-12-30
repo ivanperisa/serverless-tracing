@@ -8,7 +8,7 @@ This is the interface between the Python client and the Go sidecar. Both test ag
 - The directory is an `emptyDir` volume shared by the function and the sidecar.
 - The sidecar creates the socket and makes it writable by all users.
 - One datagram holds exactly one span.
-- The client must send without blocking. If the send fails for any reason, it counts the span as dropped and carries on.
+- The client must send without blocking the request. If the socket is full, it may send the span later from a background thread. It counts every span it can't send as dropped.
 
 ## Payload
 

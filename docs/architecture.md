@@ -15,7 +15,7 @@ HTTP request ──▶│ queue-proxy ──▶ function ──span──▶ spa
 
 1. The function receives a request and reads `traceparent`, if present (CL1).
 2. It measures its work as a span (CL2).
-3. It writes the span to the socket without blocking. If that fails, the span is counted and dropped (CL3–CL5). The function logs the count when it exits.
+3. It writes the span to the socket without blocking. If the socket's queue is full, a background thread sends the span a moment later. If the sidecar is missing, or too many spans are waiting, the span is counted and dropped (CL3–CL5, [decision 0006](decisions/0006-client-resend-buffer.md)). The function logs the counts when it exits.
 4. It responds to the caller.
 5. The sidecar receives the span, buffers it, and exports it to Jaeger in a batch (SC1–SC3).
 

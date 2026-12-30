@@ -18,10 +18,10 @@ Last updated: 30 December 2026.
 | CL1 | Done | `client/src/sltrace/tracer.py` | Invalid or all-zero IDs start a new trace |
 | CL2 | Done | `client/src/sltrace/tracer.py` | A span opened inside another nests under it in every mode. An explicit `traceparent` wins. The functions add their child spans in PL1, PL3 and PL4. |
 | CL3 | Done | `client/src/sltrace/tracer.py` | Tested against `contract/examples/` |
-| CL4 | Done | `client/src/sltrace/tracer.py` | |
-| CL5 | Done | `client/src/sltrace/tracer.py` | In `uds` mode, the function logs `msg="client span counts" service=... dropped=N` when it exits, also when N is 0. E2 saves these logs. A function killed with SIGKILL (E2's crash case) can't log its count. |
+| CL4 | Done | `client/src/sltrace/tracer.py` | A full socket no longer drops spans at once ([decision 0006](decisions/0006-client-resend-buffer.md), proposed). |
+| CL5 | Done | `client/src/sltrace/tracer.py` | In `uds` mode, the function logs `msg="client span counts" service=... dropped=N unavailable=N full=N resent=N` when it exits, also when nothing was dropped. The runners save these logs, and the analysis reports the counts. A function killed with SIGKILL (E2's crash case) can't log its count. |
 | CL6 | Done | `client/src/sltrace/tracer.py`, `client/src/sltrace/_otel.py` | All four modes are implemented. The OTel modes use SDK defaults, an always-on sampler and OTLP/HTTP. `make smoke` passes in both OTel modes. |
-| CL7 | Done | `client/bench/send_path.py` | Run by hand with `client/.venv/bin/python client/bench/send_path.py`. Prints p50, p99 and mean per span and for JSON encoding alone, and the per-request estimate against K1. Results are in R2 in `docs/risks.md`. |
+| CL7 | Done | `client/bench/send_path.py` | E1 runs it in the functions' image. By hand: `client/.venv/bin/python client/bench/send_path.py`. Prints p50, p99 and mean per span and for JSON encoding alone, and the per-request estimate against K1. Results are in R2 in `docs/risks.md`. |
 
 ## Helper sidecar (SC), WS-sidecar
 
@@ -31,10 +31,10 @@ Last updated: 30 December 2026.
 | SC2 | Done | `sidecar/internal/otlp/` | OpenTelemetry Go `otlptracehttp` client |
 | SC3 | Done | `sidecar/cmd/sidecar/main.go` | |
 | SC4 | Done | `sidecar/cmd/sidecar/main.go` | The OTLP client's own retries stay off. The sidecar retries, then drops the batch and counts its spans. |
-| SC5 | Done | `sidecar/cmd/sidecar/main.go` | Unit tests cover spans written after SIGTERM, also while the buffer is full. The E2 trial on 28 December used an earlier version. |
-| SC6 | Done | `sidecar/cmd/sidecar/main.go` | At shutdown, the sidecar logs `msg="sidecar span counts" received=N exported=N dropped=N`. E2 saves these logs. |
+| SC5 | Done | `sidecar/cmd/sidecar/main.go` | Unit tests cover spans written after SIGTERM, also while the buffer is full. In an E2 trial on 30 December, the sidecar delivered 80 of 80 spans in every case. R1's test with a request in flight used a stand-in for the sidecar. |
+| SC6 | Done | `sidecar/cmd/sidecar/main.go` | At shutdown, the sidecar logs `msg="sidecar span counts" received=N exported=N dropped=N`. The runners save these logs, and the analysis compares the counts with the expected spans. |
 | SC7 | Done | `sidecar/Dockerfile`, `deploy/functions/overlays/uds/` | Static binary on distroless, bounded buffer, 64 MiB limit. Peak RSS was under 20 MB at up to 2,000 spans/s outside the cluster (R2 in `docs/risks.md`). K5 is measured in E3. |
-| SC8 | Done | `sidecar/cmd/sidecar/main.go` | The variables and defaults are in [architecture.md](architecture.md#sidecar-settings). The defaults are provisional: preliminary tests choose the final values (plan section 3). |
+| SC8 | Open | `sidecar/cmd/sidecar/main.go` | The variables and defaults are in [architecture.md](architecture.md#sidecar-settings). The variables work, but the final values aren't chosen yet: the defaults are provisional until the preliminary tests (plan section 3). `--sidecar-env` sets them for a test series. |
 
 ## Trace context (CTX)
 
@@ -74,24 +74,24 @@ Last updated: 30 December 2026.
 | PF3 | Done | `deploy/functions/` | The socket volume is an in-memory `emptyDir` |
 | PF4 | Done | `sidecar/cmd/sidecar/main.go`, `experiments/exp2-scale-zero/run_e2.py` | See SC8. E2 sets the values per run. |
 | PF5 | Done | `Makefile`, `deploy/cluster/up.sh`, `scripts/smoke.py` | Cluster sizes: `up`, `up-kafka`, `up-full` |
-| PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. Also checks pinned versions and the WSL setup. |
+| PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. CI also runs the experiments' unit tests, and checks pinned versions and the WSL setup. |
 | PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is pinned. |
 | PF8 | Skeleton | `experiments/common.py` | Every experiment writes a `metadata.json` with the commit, machine, Docker memory and date. Not yet used for a final run. |
-| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. The client's dropped-span count is in the function's shutdown log (CL5). The sidecar's counts are in its shutdown log (SC6). |
-| PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). The final choice is made at integration. |
+| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. The client's and the sidecar's span counts come from their shutdown logs, in every experiment (CL5, SC6). |
+| PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). In E3's trials on 30 December, no mode needed a second pod up to 100 req/s, but `otel-sync` did from 150 req/s. Decision 0007 proposes to keep the target and add 150 req/s to E3 (R6). The runners' `min-scale` and `max-scale` are in decision 0007 (proposed). |
 
 ## KPIs (K) and experiments (E), WS-experiments
 
 | ID | Status | Where | Notes |
 |---|---|---|---|
-| E1 | Done | `experiments/exp1-latency/`, `experiments/analysis/` | Trial on the cluster on 28 December. Final runs follow. |
-| E2 | Done | `experiments/exp2-scale-zero/`, `experiments/analysis/` | Three cases, the third from decision 0005. The first two passed a trial on the cluster on 28 December. Final runs follow. |
-| E3 | Done | `experiments/exp3-resources/`, `experiments/analysis/` | Trial on the cluster on 28 December, with every Prometheus query returning data. Final runs follow. |
+| E1 | Skeleton | `experiments/exp1-latency/`, `experiments/analysis/` | Short trials on the cluster on 28 and 30 December, the second with an interruption and `--resume`. Needs a full rehearsal, then the final runs. |
+| E2 | Skeleton | `experiments/exp2-scale-zero/`, `experiments/analysis/` | Three cases, the third from decision 0005. All three passed a trial on the cluster on 30 December, with 1 run and 20 orders per mode. Needs a full rehearsal, then the final runs. |
+| E3 | Skeleton | `experiments/exp3-resources/`, `experiments/analysis/` | One full repetition at 10–100 req/s on 30 December, on Jonathan's laptop. `uds` lost none of 138,596 spans, but no mode needed a second pod (R6). Decision 0007 (proposed) adds 150 req/s, where `otel-sync` did. Needs a rehearsal on the reference machine, then the final runs. |
 | K1 | Skeleton | `experiments/analysis/analyze.py` | Also reported without the Kafka publish (R5). Waits for the final runs. |
 | K2 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
 | K3 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
 | K4 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
-| K5 | Skeleton | `experiments/analysis/analyze.py` | Trial at 10 req/s: 7.1 MB RSS and 7.5 millicores. Waits for the final runs. |
+| K5 | Skeleton | `experiments/analysis/analyze.py` | Trial at up to 100 req/s: 8.2 MB RSS and 19.4 millicores. Waits for the final runs. |
 | K6 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
 | K7 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
 

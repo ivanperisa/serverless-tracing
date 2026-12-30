@@ -1,9 +1,9 @@
 """Turns the results of E1, E2 and E3 into the KPI tables and figures of the report.
 
-    python3 experiments/analysis/analyze.py                 # the newest results of each experiment
-    python3 experiments/analysis/analyze.py results-dir...  # these results
+    make analyze                         # the newest results of each experiment
+    make analyze RESULTS=results-dir...  # these results
 
-Writes summary.md, and the figures if matplotlib is installed.
+Writes summary.md and the figures. Without matplotlib, it writes only the summary.
 """
 
 import argparse
@@ -19,6 +19,8 @@ CASES = ["scale-to-zero", "pending", "crash"]
 FUNCTIONS = ["order-api", "order-writer"]
 MB = 1e6
 GB = 1e9
+# Knative averages concurrency over 60 s, so until then a step still shows the previous rate.
+SETTLE_SECONDS = 60
 
 
 # --- Loading ------------------------------------------------------------------------------------
@@ -41,6 +43,17 @@ def load_runs(directories):
                 # Repetitions from different directories must not be paired with each other.
                 runs.append({**data, "name": path.stem, "repetition": (directory, data["run"])})
     return runs
+
+
+def load_span_counts(directories, runs):
+    """Return (name, counts) of every uds deployment in E1 and E3, and of every uds run in E2."""
+    counts = [
+        (f"{directory.name}/{entry['name']}", entry)
+        for directory in directories
+        for path in sorted(directory.glob("*-spans.json"))
+        for entry in [json.loads(path.read_text(encoding="utf-8"))]
+    ]
+    return counts + [(run["name"], run["span_counts"]) for run in runs if run.get("span_counts")]
 
 
 def group(runs, *keys):
@@ -194,8 +207,8 @@ def report_e1(runs):
             rows.append(["K3", rate, f"{percentile} reduction against otel-sync", "≥ 10 %"] + cells)
         values = paired(cell, lambda modes: k3(modes, "otel-batch", "p95"))
         rows.append(
-            ["K3", rate, "p95 reduction against otel-batch", "comparable"]
-            + [spread(values, 1, " %"), "Compare"]
+            ["K3", rate, "p95 reduction against otel-batch", "≥ −10 % (decision 0007)"]
+            + kpi(values, repetitions, 1, " %", lambda value: value >= -10)
         )
         for function in FUNCTIONS:
             values = paired(cell, lambda modes, name=function: k4(modes, name))
@@ -305,6 +318,12 @@ def sidecar_rss_peak(run):
     )
 
 
+def jaeger_peak(run):
+    """Jaeger's highest memory in MB. Its limit is 1074 MB, and it restarts when it gets there."""
+    points = samples(run["prometheus"].get("jaeger_memory_bytes", []))
+    return max(value for _, value in points) / MB if points else None
+
+
 def report_e3_steps(runs):
     """Rows of K6's table: the mean over each constant-rate step, per rate and mode."""
     by_mode = group(runs, "mode")
@@ -316,7 +335,11 @@ def report_e3_steps(runs):
             for function in FUNCTIONS:
                 for query in ("concurrency", "desired_replicas", "replicas"):
                     values = [
-                        average(revision(run, query, function), step["start"], step["end"])
+                        average(
+                            revision(run, query, function),
+                            step["start"] + SETTLE_SECONDS,
+                            step["end"],
+                        )
                         for run in cell
                         for step in run["steps"]
                         if step["rate"] == rate
@@ -339,19 +362,25 @@ def report_e3(runs):
         + [spread([average(r["prometheus"]["cluster_memory_bytes"]) / GB for r in cell])]
         + [spread([average(r["prometheus"]["cluster_cpu_cores"]) for r in cell])]
         + [spread([run["load"]["response_ms"]["p95"] for run in cell])]
+        + [spread([run.get("drain_seconds") for run in cell], 0)]
+        + [spread([jaeger_peak(run) for run in cell], 0)]
         for mode, cell in by_mode.items()
     ]
     lines.append("K6 and K7, over the whole run. K7 counts the function and the sidecar.\n")
     lines.append(
         table(
             ["Mode", "Runs", "K7, GB·s per 100k requests", "queue-proxy's GB·s, not in K7"]
-            + ["Cluster memory GB", "Cluster CPU cores", "HTTP p95 ms"],
+            + ["Cluster memory GB", "Cluster CPU cores", "HTTP p95 ms"]
+            + ["order-writer catches up after s", "Jaeger peak memory MB"],
             rows,
         )
     )
 
     rows = report_e3_steps(runs)
-    lines.append("K6, mean over each constant-rate step.\n")
+    lines.append(
+        f"K6, mean over each constant-rate step without its first {SETTLE_SECONDS} s, "
+        "because Knative averages concurrency over that time.\n"
+    )
     lines.append(
         table(
             ["req/s", "Mode"]
@@ -384,6 +413,58 @@ def report_e3(runs):
                 ],
             )
         )
+    return lines
+
+
+# --- Span counts --------------------------------------------------------------------------------
+
+
+def report_span_counts(counts):
+    """What the client and the sidecar counted themselves in uds mode (CL5, SC6)."""
+    if not counts:
+        return []
+    rows = []
+    for name, entry in counts:
+        missing = entry["containers_without_counts"]
+
+        def cell(part, key, missing=missing, entry=entry):
+            if key not in entry[part]:
+                return "unknown"
+            # Without the counts of every container, the sum is only a lower bound.
+            of_part = [name for name in missing if (".sidecar." in name) == (part == "sidecar")]
+            return f"≥ {entry[part][key]}" if of_part else entry[part][key]
+
+        rows.append(
+            [name, "unknown" if entry["expected"] is None else entry["expected"]]
+            + [cell("client", key) for key in ("unavailable", "full", "resent")]
+            + [cell("sidecar", key) for key in ("received", "exported", "dropped")]
+            + ["unknown" if entry["unexplained"] is None else entry["unexplained"], len(missing)]
+        )
+    return [
+        "## Span counts of uds\n",
+        "Counted by the client and the sidecar. In E1 and E3 they cover a whole deployment, "
+        "warm-ups included. A killed function can't log its counts, so in E2's crash case the "
+        "client's counts are only a lower bound (≥).\n",
+        table(
+            ["Run", "Expected", "Client: no sidecar", "Client: full", "Client: resent"]
+            + ["Sidecar: received", "Sidecar: exported", "Sidecar: dropped"]
+            + ["Unexplained", "Containers without counts"],
+            rows,
+        ),
+    ]
+
+
+def report_send_path(directories):
+    lines = []
+    for directory in directories:
+        path = directory / "send-path.json"
+        if path.exists():
+            result = json.loads(path.read_text(encoding="utf-8"))
+            lines.append(
+                f"UDS send time in `{directory.name}`: {result['per_order_mean_ms']:.3f} ms per "
+                f"order on average, {result['per_order_p99_ms']:.3f} ms if all "
+                f"{result['spans_per_order']} spans take their p99 (K1: < 3 ms).\n"
+            )
     return lines
 
 
@@ -565,10 +646,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directories", nargs="*", type=Path)
     parser.add_argument("--out", type=Path, default=RESULTS_DIR / "analysis")
+    parser.add_argument(
+        "--exclude", nargs="+", default=[], metavar="RUN", help="runs to leave out, by file name"
+    )
     args = parser.parse_args()
 
     directories = args.directories or newest_results()
     runs = load_runs(directories)
+    if unknown := set(args.exclude) - {run["name"] for run in runs}:
+        sys.exit(f"No such runs: {', '.join(sorted(unknown))}")
+    runs = [run for run in runs if run["name"] not in args.exclude]
     if not runs:
         sys.exit("No results found. Run an experiment first.")
     args.out.mkdir(parents=True, exist_ok=True)
@@ -577,12 +664,16 @@ def main():
         "# Results\n",
         "Sources: " + ", ".join(f"`{directory.name}`" for directory in directories) + ".",
         "Values are the mean over the repetitions, with the lowest and highest in brackets.\n",
+        *([f"Left out by hand: {', '.join(args.exclude)}.\n"] if args.exclude else []),
         *warnings_section(runs),
     ]
     by_experiment = group(runs, "experiment")
     for name, (report, _) in REPORTS.items():
         if cell := by_experiment.get((name,)):
             lines += report(cell)
+            if name == "e1":
+                lines += report_send_path(directories)
+    lines += report_span_counts(load_span_counts(directories, runs))
     summary = args.out / "summary.md"
     summary.write_text("\n".join(lines), encoding="utf-8")
     print(f"Wrote {summary}")
@@ -590,7 +681,7 @@ def main():
     try:
         import matplotlib
     except ImportError:
-        print("No figures: install matplotlib to draw them (pip install matplotlib).")
+        print("No figures, because matplotlib is missing. Run: make analyze")
         return
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

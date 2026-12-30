@@ -18,7 +18,7 @@ This repository holds out-of-band tracing for Knative. A Python function writes 
 Breaking one of these makes experiment results invalid, even if the tests still pass.
 
 - **`none` does no tracing work:** no clock reads, ID generation, JSON or socket calls (M-none).
-- **In `uds` mode, nothing in the request path waits for the sidecar or the network.** A span that can't be sent right away is counted and dropped (CL4, CL5).
+- **In `uds` mode, nothing in the request path waits for the sidecar or the network.** If the socket is full, a background thread sends the span later. A span that can't be sent is counted and dropped (CL4, CL5, [decision 0006](docs/decisions/0006-client-resend-buffer.md)).
 - **A mode that isn't implemented fails at startup.** Never fall back to another mode (section 6 of the plan).
 - **Function code is the same in every mode.** Modes differ only in `SLTRACE_MODE` and their Kustomize overlay (PL7, PF3).
 - **Knative, autoscaling and resource settings are identical for every mode.** Put them in `deploy/functions/base/`, never in a single overlay (PF10, R5, R6).

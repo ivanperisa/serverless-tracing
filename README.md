@@ -29,6 +29,8 @@ curl -i -X POST -H 'Host: order-api.functions.knative.test' -H 'Content-Type: ap
   -d '{"item": "demo", "quantity": 1}' http://localhost:8080/orders
 ```
 
+The `make` targets and the experiment runners stop unless kubectl points to `kind-sltrace`, so that nothing lands on another cluster.
+
 Run `make down` to delete the cluster, and `make help` to list every command.
 
 ## Cluster sizes
