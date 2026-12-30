@@ -98,7 +98,7 @@ func encodeSpan(s span.Span) (*tracepb.Span, error) {
 		TraceId:           traceID,
 		SpanId:            spanID,
 		Name:              s.Name,
-		Kind:              tracepb.Span_SPAN_KIND_SERVER,
+		Kind:              tracepb.Span_SPAN_KIND_INTERNAL, // The OTel modes' default.
 		StartTimeUnixNano: uint64(s.StartUnixNano),
 		EndTimeUnixNano:   uint64(s.EndUnixNano),
 	}
