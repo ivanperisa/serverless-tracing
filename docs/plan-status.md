@@ -63,7 +63,7 @@ Last updated: 30 December 2026.
 | M-none | Done | `deploy/functions/overlays/none/` | Does no tracing work |
 | M-otel-sync | Done | `deploy/functions/overlays/otel-sync/` | Spans from both functions reach Jaeger (`make smoke`) |
 | M-otel-batch | Done | `deploy/functions/overlays/otel-batch/` | Spans from both functions reach Jaeger (`make smoke`) |
-| M-uds | Skeleton | `deploy/functions/overlays/uds/` | Worked end to end with the sidecar skeleton. The complete sidecar (SC1–SC8) still needs a `make smoke` run. |
+| M-uds | Done | `deploy/functions/overlays/uds/` | Spans from both functions reach Jaeger through the complete sidecar (`make smoke`) |
 
 ## Platform, build and deployment (PF), WS-platform
 
