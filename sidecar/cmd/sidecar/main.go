@@ -26,6 +26,8 @@ const (
 	readPollInterval  = 100 * time.Millisecond
 )
 
+// config holds the settings that experiments tune (SC8). They are listed in
+// docs/architecture.md.
 type config struct {
 	batchSize      int
 	flushInterval  time.Duration
@@ -35,6 +37,7 @@ type config struct {
 	shutdownQuiet  time.Duration
 }
 
+// counters are logged at shutdown (SC6).
 type counters struct {
 	received atomic.Int64
 	exported atomic.Int64
@@ -116,6 +119,8 @@ func run(ctx context.Context, socketPath string, exporter *otlp.Exporter) error 
 	spans := make(chan span.Span, cfg.bufferCapacity)
 	exportDone := make(chan struct{})
 
+	// Exporting has its own goroutine, so that a slow export doesn't stop the
+	// reader (SC1, SC3).
 	go func() {
 		defer close(exportDone)
 
@@ -177,11 +182,6 @@ func run(ctx context.Context, socketPath string, exporter *otlp.Exporter) error 
 			slog.Info("shutdown requested; draining socket")
 		}
 
-		if shuttingDown &&
-			time.Since(lastReceived) >= cfg.shutdownQuiet {
-			break
-		}
-
 		if err := conn.SetReadDeadline(
 			time.Now().Add(readPollInterval),
 		); err != nil {
@@ -193,6 +193,11 @@ func run(ctx context.Context, socketPath string, exporter *otlp.Exporter) error 
 		if err != nil {
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
+				// Only an empty socket counts as quiet (SC5). While the buffer
+				// is full, time passes but spans may still be queued.
+				if shuttingDown && time.Since(lastReceived) >= cfg.shutdownQuiet {
+					break
+				}
 				continue
 			}
 
@@ -210,13 +215,19 @@ func run(ctx context.Context, socketPath string, exporter *otlp.Exporter) error 
 			continue
 		}
 
+		// Blocks while the buffer is full. The socket's queue then fills up, and
+		// the client drops and counts what doesn't fit (CL4, CL5).
 		spans <- s
 	}
 
 	close(spans)
 	<-exportDone
 
-	slog.Info("sidecar span counts", "received", stats.received.Load(), "exported", stats.exported.Load(), "dropped", stats.dropped.Load())
+	slog.Info("sidecar span counts",
+		"received", stats.received.Load(),
+		"exported", stats.exported.Load(),
+		"dropped", stats.dropped.Load(),
+	)
 
 	if shuttingDown {
 		slog.Info("socket drained; shutdown complete", "shutdown_duration", time.Since(shutdownStarted))
@@ -225,6 +236,7 @@ func run(ctx context.Context, socketPath string, exporter *otlp.Exporter) error 
 	return readErr
 }
 
+// exportWithRetry tries once, and then up to cfg.retryAttempts more times (SC4).
 func exportWithRetry(
 	batch []span.Span,
 	exporter *otlp.Exporter,

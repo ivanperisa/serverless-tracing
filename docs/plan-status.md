@@ -9,7 +9,7 @@ The implementation status of every ID in the [technical plan](plan.md). Update a
 | Not started | Nothing exists yet |
 | Open | Needs a choice that the plan leaves to a workstream |
 
-Last updated: 29 December 2026.
+Last updated: 30 December 2026.
 
 ## Tracing client (CL), WS-client
 
@@ -27,14 +27,14 @@ Last updated: 29 December 2026.
 
 | ID | Status | Where | Notes |
 |---|---|---|---|
-| SC1 | Skeleton | `sidecar/cmd/sidecar/main.go` | Reads the socket, but there is no buffer |
+| SC1 | Done | `sidecar/cmd/sidecar/main.go` | The reader and the exporter run in separate goroutines, with a bounded channel between them. While it is full, the reader waits, and the client drops and counts what the socket can't hold (CL5). |
 | SC2 | Done | `sidecar/internal/otlp/` | OpenTelemetry Go `otlptracehttp` client |
-| SC3 | Not started | | Each span is exported as it arrives |
-| SC4 | Not started | `sidecar/internal/otlp/` | Retries are switched off until the policy is chosen |
-| SC5 | Not started | | Exits on SIGTERM without flushing |
-| SC6 | Not started | | |
-| SC7 | Skeleton | `sidecar/Dockerfile`, `deploy/functions/overlays/uds/` | Static binary on distroless, 64 MiB limit. The skeleton uses about 3 MB RSS at 30 req/s. |
-| SC8 | Not started | | Only the socket path and endpoint are configurable |
+| SC3 | Done | `sidecar/cmd/sidecar/main.go` | |
+| SC4 | Done | `sidecar/cmd/sidecar/main.go` | The OTLP client's own retries stay off. The sidecar retries, then drops the batch and counts its spans. |
+| SC5 | Done | `sidecar/cmd/sidecar/main.go` | Unit tests cover spans written after SIGTERM, also while the buffer is full. The E2 trial on 28 December used an earlier version. |
+| SC6 | Done | `sidecar/cmd/sidecar/main.go` | At shutdown, the sidecar logs `msg="sidecar span counts" received=N exported=N dropped=N`. E2 saves these logs. |
+| SC7 | Done | `sidecar/Dockerfile`, `deploy/functions/overlays/uds/` | Static binary on distroless, bounded buffer, 64 MiB limit. Peak RSS was under 20 MB at up to 2,000 spans/s outside the cluster (R2 in `docs/risks.md`). K5 is measured in E3. |
+| SC8 | Done | `sidecar/cmd/sidecar/main.go` | The variables and defaults are in [architecture.md](architecture.md#sidecar-settings). The defaults are provisional: preliminary tests choose the final values (plan section 3). |
 
 ## Trace context (CTX)
 
@@ -63,7 +63,7 @@ Last updated: 29 December 2026.
 | M-none | Done | `deploy/functions/overlays/none/` | Does no tracing work |
 | M-otel-sync | Done | `deploy/functions/overlays/otel-sync/` | Spans from both functions reach Jaeger (`make smoke`) |
 | M-otel-batch | Done | `deploy/functions/overlays/otel-batch/` | Spans from both functions reach Jaeger (`make smoke`) |
-| M-uds | Skeleton | `deploy/functions/overlays/uds/` | Works end to end with the sidecar skeleton |
+| M-uds | Skeleton | `deploy/functions/overlays/uds/` | Worked end to end with the sidecar skeleton. The complete sidecar (SC1–SC8) still needs a `make smoke` run. |
 
 ## Platform, build and deployment (PF), WS-platform
 
@@ -72,12 +72,12 @@ Last updated: 29 December 2026.
 | PF1 | Done | `docs/span-contract.md`, `contract/examples/` | Both test suites read the examples |
 | PF2 | Done | `Makefile`, `functions/Dockerfile`, `sidecar/Dockerfile` | |
 | PF3 | Done | `deploy/functions/` | The socket volume is an in-memory `emptyDir` |
-| PF4 | Not started | | Depends on SC8 |
+| PF4 | Done | `sidecar/cmd/sidecar/main.go`, `experiments/exp2-scale-zero/run_e2.py` | See SC8. E2 sets the values per run. |
 | PF5 | Done | `Makefile`, `deploy/cluster/up.sh`, `scripts/smoke.py` | Cluster sizes: `up`, `up-kafka`, `up-full` |
 | PF6 | Done | `.github/workflows/ci.yml`, `scripts/validate-manifests.sh` | All four modes and the platform manifests are checked with kubeconform against the Kubernetes schemas and the custom resource schemas in `deploy/schemas/`. Also checks pinned versions and the WSL setup. |
 | PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is pinned. |
 | PF8 | Skeleton | `experiments/common.py` | Every experiment writes a `metadata.json` with the commit, machine, Docker memory and date. Not yet used for a final run. |
-| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. The client's dropped-span count is in the function's shutdown log (CL5). The sidecar's counts wait for SC6. |
+| PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. The client's dropped-span count is in the function's shutdown log (CL5). The sidecar's counts are in its shutdown log (SC6). |
 | PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). The final choice is made at integration. |
 
 ## KPIs (K) and experiments (E), WS-experiments

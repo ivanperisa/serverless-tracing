@@ -4,7 +4,7 @@ The plan lists each risk with its impact, likelihood and mitigation, in [section
 
 | Risk | Status | Owner |
 |---|---|---|
-| [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Answered, needs SC5. Start-up loss re-tested at integration | Platform, Sidecar, Client |
+| [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Answered, SC5 is implemented. Start-up loss re-tested at integration | Platform, Sidecar, Client |
 | [R2: sidecar overhead](#r2-sidecar-overhead-under-load) | Open | Sidecar, Client |
 | [R3: baseline exporters](#r3-baseline-exporters-lose-less-than-expected) | Confirmed on the cluster, mitigated by decision 0005 | Client, Experiments |
 | [R4: Kafka hiding overhead](#r4-kafka-hides-the-tracing-overhead) | Measured, re-check in E1 | Pipeline |
@@ -42,6 +42,17 @@ Times are relative to the trigger: the pod deletion, or the end of the last requ
 ## R2: sidecar overhead under load
 
 **Next:** the client benchmark exists (CL7, `client/bench/send_path.py`). On an i7-13700H in WSL2 with Python 3.13, a span takes p50 17.5 µs, p99 94.8 µs and mean 22.3 µs, of which `json.dumps` is p50 5.1 µs, p99 13.7 µs and mean 6.0 µs. Three spans per request cost a mean of 0.067 ms and a p99 of 0.284 ms, well under K1's 3 ms, so JSON encoding doesn't need replacing with a binary format. E3 measures the sidecar's RSS against K5. The sidecar runs with a 64 MiB memory limit (`deploy/functions/overlays/uds/`).
+
+**Sidecar on its own:** on 30 December 2026, the sidecar binary ran outside the cluster (11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz, Linux) with the default settings, one sender and a stand-in for Jaeger, for 25 s per case. These numbers are preliminary. K5 still comes from E3.
+
+| Case | Spans sent | Dropped by the client | Peak RSS |
+|---|---|---|---|
+| 200 spans/s | 5,000 | 0 | 19.1 MB |
+| 2,000 spans/s | 49,997 | 0 | 19.7 MB |
+| 200 spans/s, Jaeger takes 4.5 s per request | 1,573 | 3,427 | 16.6 MB |
+
+- Memory stays bounded when Jaeger is slow. The buffer fills up, and the client drops and counts the rest (CL5).
+- So a slow Jaeger can cause span loss that has nothing to do with the tracing mode. In E2 and E3, check the client's and the sidecar's counts before blaming a mode, and take this into account when choosing the buffer capacity (SC8).
 
 ## R3: baseline exporters lose less than expected
 

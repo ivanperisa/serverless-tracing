@@ -6,7 +6,7 @@ We compare this with standard OpenTelemetry export on latency, trace completenes
 
 The [technical plan](docs/plan.md) is the specification for everything in this repo. [plan-status.md](docs/plan-status.md) shows what is built so far.
 
-**Status:** an order travels from `order-api` through Kafka to `order-writer` and PostgreSQL, and its spans reach Jaeger as one trace in every tracing mode. The sidecar still exports each span as it arrives. Batching and the shutdown flush aren't built yet. See [Workstreams](#workstreams).
+**Status:** an order travels from `order-api` through Kafka to `order-writer` and PostgreSQL, and its spans reach Jaeger as one trace in every tracing mode. The sidecar exports spans in batches and flushes what's left on shutdown. The final experiment runs follow. See [Workstreams](#workstreams).
 
 ## Quick start
 
@@ -106,7 +106,7 @@ Every experiment runs the same function code. Choose the mode at deploy time, fo
 | `none` | No tracing, the baseline | Works |
 | `otel-sync` | OpenTelemetry `SimpleSpanProcessor`, blocks the request | Works |
 | `otel-batch` | OpenTelemetry `BatchSpanProcessor`, exports from a background thread | Works |
-| `uds` | Socket and sidecar, our design | Works, with a stub sidecar |
+| `uds` | Socket and sidecar, our design | Works |
 
 The plan describes the modes in [section 6](docs/plan.md#6-tracing-modes-m).
 
