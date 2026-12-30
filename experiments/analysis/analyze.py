@@ -1,9 +1,9 @@
 """Turns the results of E1, E2 and E3 into the KPI tables and figures of the report.
 
-    python3 experiments/analysis/analyze.py                 # the newest results of each experiment
-    python3 experiments/analysis/analyze.py results-dir...  # these results
+    make analyze                         # the newest results of each experiment
+    make analyze RESULTS=results-dir...  # these results
 
-Writes summary.md, and the figures if matplotlib is installed.
+Writes summary.md and the figures. Without matplotlib, it writes only the summary.
 """
 
 import argparse
@@ -681,7 +681,7 @@ def main():
     try:
         import matplotlib
     except ImportError:
-        print("No figures: install matplotlib to draw them (pip install matplotlib).")
+        print("No figures, because matplotlib is missing. Run: make analyze")
         return
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

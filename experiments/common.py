@@ -676,7 +676,7 @@ class Series:
                 f"These runs failed: {', '.join(self.failed)}\n"
                 f"Repeat them with --resume {self.directory}"
             )
-        print(f"\nFinished. Next: python3 experiments/analysis/analyze.py {self.directory}")
+        print(f"\nFinished. Next: make analyze RESULTS={os.path.relpath(self.directory, ROOT)}")
 
 
 def settings(args):

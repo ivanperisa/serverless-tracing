@@ -23,7 +23,7 @@ python3 experiments/exp1-latency/run_e1.py
 python3 experiments/exp2-scale-zero/run_e2.py
 make up-full
 python3 experiments/exp3-resources/run_e3.py
-python3 experiments/analysis/analyze.py
+make analyze
 ```
 
 Try a short version first. E3's table per rate needs steps longer than 1 minute:

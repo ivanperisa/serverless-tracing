@@ -328,3 +328,51 @@ def test_e3_steps_are_matched_by_rate():
     rows = [line for line in analyze.report_e3_steps([run([10, 20], 1), run([20], 3)])]
     assert rows[0][:3] == [10, "none", "1.00"]
     assert rows[1][2].startswith("2.00")
+
+
+def test_every_figure_is_drawn(tmp_path, monkeypatch):
+    """Needs matplotlib, so this fails if experiments/requirements.txt isn't installed."""
+    monkeypatch.setattr(analyze, "overhead", lambda *_: 1.0)
+
+    def write(name, run):
+        directory = tmp_path / f"{run['experiment']}-test"
+        directory.mkdir(exist_ok=True)
+        (directory / f"{name}.json").write_text(json.dumps({"warnings": [], **run}))
+
+    def points(value, **labels):
+        return [{"metric": labels, "values": [[t, str(value)] for t in range(0, 130, 10)]}]
+
+    load = {"accepted": 1000, "response_ms": {"p50": 5.0, "p95": 7.0}}
+    for mode in common.MODES:
+        name = f"{mode}-run1"
+        common_fields = {"mode": mode, "run": 1, "load": load}
+        write(name, {"experiment": "e1", "rate": 10, **common_fields})
+        if mode != "none":
+            shares = {"span_delivery_rate": 1.0, "request_completeness": 1.0}
+            write(name, {"experiment": "e2", "case": "crash", **shares, **common_fields})
+        prometheus = {"replicas": points(1, kn_revision_name="api-1")}
+        prometheus["memory_bytes"] = [
+            series
+            for container in ("function", "sidecar", "queue-proxy")
+            for series in points(1e6, container=container)
+        ]
+        revisions = {"order-api": "api-1", "order-writer": "writer-1"}
+        e3 = {"start": 0, "prometheus": prometheus, "revisions": revisions}
+        write(name, {"experiment": "e3", **e3, **common_fields})
+
+    monkeypatch.setattr(
+        analyze,
+        "REPORTS",
+        {name: (lambda _: [], draw) for name, (_, draw) in analyze.REPORTS.items()},
+    )
+    out = tmp_path / "out"
+    directories = [str(path) for path in sorted(tmp_path.glob("e*-test"))]
+    monkeypatch.setattr(sys, "argv", ["analyze.py", *directories, "--out", str(out)])
+    analyze.main()
+    assert {path.name for path in out.glob("*.png")} == {
+        "e1-response-latency.png",
+        "e1-overhead.png",
+        "e2-completeness.png",
+        "e3-replicas.png",
+        "e3-footprint.png",
+    }

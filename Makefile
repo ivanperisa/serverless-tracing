@@ -64,10 +64,14 @@ startup-test: ## Test whether cold-start requests arrive before the sidecar list
 	@scripts/check-context.sh
 	WAIT_FOR_SOCKET=$(or $(WAIT_FOR_SOCKET),0) RUNS=$(or $(RUNS),3) deploy/tests/shutdown/startup.sh
 
-$(VENV)/.installed: client/pyproject.toml
+$(VENV)/.installed: client/pyproject.toml experiments/requirements.txt
 	python$(PYTHON_VERSION) -m venv $(VENV)
-	$(VENV)/bin/pip install --quiet -e 'client[dev]'
+	$(VENV)/bin/pip install --quiet -e 'client[dev]' -r experiments/requirements.txt
 	touch $@
+
+.PHONY: analyze
+analyze: $(VENV)/.installed ## Write the results and figures, e.g. make analyze RESULTS=experiments/results/e1-... (default: the newest)
+	$(VENV)/bin/python experiments/analysis/analyze.py $(RESULTS)
 
 .PHONY: test
 test: test-client test-sidecar test-experiments ## Run all unit tests
