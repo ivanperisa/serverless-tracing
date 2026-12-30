@@ -123,7 +123,20 @@ Each range runs from the lowest to the highest of the three runs. The response t
   | Concurrency of `order-api` | 0.25 | 0.43 | 0.28 | 0.27 |
   | Concurrency of `order-writer` | 0.28 | 0.45 | 0.54 | 0.37 |
 
-  With a target of 1, Knative adds a pod at about 0.7, because it aims for 70 % of the target. Decision 0003 says to change the target in this case. **Open:** the team has to choose between higher rates in E3, a lower target, and reporting that no replicas were avoided.
+  With a target of 1, Knative adds a pod at about 0.7, because it aims for 70 % of the target. Decision 0003 says to change the target in this case.
+- **Finding (30 December, E3 trial with `otel-sync` and `uds` at higher rates):** the replica effect appears from 150 req/s, with the target still at 1. One run per mode, with 90 s steps. The values are means after the first 60 s of each step:
+
+  | req/s | Mode | `order-api` concurrency | `order-api` pods | `order-writer` pods | Orders stored per second |
+  |---|---|---|---|---|---|
+  | 100 | `otel-sync` | 0.44 | 1 | 1 | 100 |
+  | 100 | `uds` | 0.27 | 1 | 1 | 100 |
+  | 150 | `otel-sync` | 0.64 | 2.5 | 2 | about 115, falls behind |
+  | 150 | `uds` | 0.33 | 1 | 1 | 150 |
+  | 200 | `otel-sync` | 0.91 | 2 | 2 | about 105, falls behind |
+  | 200 | `uds` | 0.39 | 1 | 1 | about 120, falls behind |
+
+  `uds` lost none of 193,996 spans. `order-api` briefly had 5 pods with `otel-sync`. Knative never wanted more than 5, so the cap didn't hide any. At 200 req/s, `order-writer` can't keep up in either mode, because Kafka delivers one message at a time, so that rate measures the Kafka consumer as well.
+- **Open:** the team has to choose between adding 150 req/s to E3, a lower target, and reporting that no replicas were avoided at up to 100 req/s. With 150 req/s added, Jaeger would hold about 52,000 traces per run. It needed 381 MB for 48,500 `otel-sync` traces, so its limit of 512 MiB (537 MB) should rise for every mode, to leave a safe margin.
 
 ## R7: late spans counted as lost
 
