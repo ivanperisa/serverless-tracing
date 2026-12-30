@@ -18,8 +18,8 @@ Last updated: 30 December 2026.
 | CL1 | Done | `client/src/sltrace/tracer.py` | Invalid or all-zero IDs start a new trace |
 | CL2 | Done | `client/src/sltrace/tracer.py` | A span opened inside another nests under it in every mode. An explicit `traceparent` wins. The functions add their child spans in PL1, PL3 and PL4. |
 | CL3 | Done | `client/src/sltrace/tracer.py` | Tested against `contract/examples/` |
-| CL4 | Done | `client/src/sltrace/tracer.py` | |
-| CL5 | Done | `client/src/sltrace/tracer.py` | In `uds` mode, the function logs `msg="client span counts" service=... dropped=N` when it exits, also when N is 0. E2 saves these logs. A function killed with SIGKILL (E2's crash case) can't log its count. |
+| CL4 | Done | `client/src/sltrace/tracer.py` | A full socket no longer drops spans at once ([decision 0006](decisions/0006-client-resend-buffer.md), proposed). |
+| CL5 | Done | `client/src/sltrace/tracer.py` | In `uds` mode, the function logs `msg="client span counts" service=... dropped=N unavailable=N full=N resent=N` when it exits, also when nothing was dropped. E2 saves these logs. A function killed with SIGKILL (E2's crash case) can't log its count. |
 | CL6 | Done | `client/src/sltrace/tracer.py`, `client/src/sltrace/_otel.py` | All four modes are implemented. The OTel modes use SDK defaults, an always-on sampler and OTLP/HTTP. `make smoke` passes in both OTel modes. |
 | CL7 | Done | `client/bench/send_path.py` | Run by hand with `client/.venv/bin/python client/bench/send_path.py`. Prints p50, p99 and mean per span and for JSON encoding alone, and the per-request estimate against K1. Results are in R2 in `docs/risks.md`. |
 

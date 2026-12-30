@@ -70,7 +70,7 @@ def report(label: str, samples: list[int]) -> tuple[float, float]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--spans", type=int, default=10000)
-    parser.add_argument("--per-request", type=int, default=3, help="spans per request")
+    parser.add_argument("--per-request", type=int, default=4, help="spans per order")
     args = parser.parse_args()
 
     # Not the default temp dir: Unix socket paths are limited to about 100 characters.

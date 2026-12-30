@@ -1,6 +1,8 @@
 import json
 import shutil
 import socket
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -136,16 +138,75 @@ def test_missing_sidecar_drops_span_without_raising(socket_path):
 
 
 def test_full_socket_drops_instead_of_blocking(receiver, socket_path):
-    tracer = Tracer("order-api", socket_path=socket_path)
+    tracer = Tracer("order-api", socket_path=socket_path, resend_capacity=10)
 
     start = time.monotonic()
     for _ in range(5000):
         with tracer.span("x"):
             pass
 
-    # Nothing reads the socket, so its queue fills up and later spans are dropped.
+    # Nothing reads the socket, so its queue and the resend buffer fill up.
     assert tracer.dropped > 0
     assert time.monotonic() - start < 5
+
+
+def test_spans_wait_while_the_sidecar_is_busy(receiver, socket_path):
+    """Decision 0006: a burst larger than the socket's queue reaches a sidecar that reads late."""
+    sent = 0
+    tracer = Tracer("order-api", socket_path=socket_path)
+    while tracer._waiting.empty():  # The queue holds 10 spans in a pod, and 512 on most hosts.
+        with tracer.span("x"):
+            sent += 1
+    for _ in range(100):
+        with tracer.span("x"):
+            sent += 1
+
+    span_ids = {read_span(receiver)["span_id"] for _ in range(sent)}
+
+    assert len(span_ids) == sent
+    assert tracer.dropped == 0
+
+
+@pytest.mark.parametrize(
+    ("listening", "counts"),
+    [
+        (True, "dropped=0 unavailable=0 full=0 resent=0"),
+        (False, "dropped=1 unavailable=1 full=0 resent=0"),
+    ],
+)
+def test_counts_are_logged_at_exit(request, socket_path, listening, counts):
+    if listening:
+        request.getfixturevalue("receiver")
+    script = (
+        "import sys; from sltrace import Tracer\n"
+        "with Tracer('order-api', socket_path=sys.argv[1]).span('x'): pass"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script, socket_path], capture_output=True, text=True, timeout=30
+    )
+    assert result.stderr == f'msg="client span counts" service=order-api {counts}\n'
+
+
+def test_waiting_spans_are_sent_before_exit(receiver, socket_path):
+    """The process ends while spans still wait, and the sidecar starts reading only then."""
+    script = (
+        "import sys; from sltrace import Tracer\n"
+        "t = Tracer('order-api', socket_path=sys.argv[1])\n"
+        "n = 0\n"
+        "while t._waiting.qsize() < 50:\n"
+        "    with t.span('x'): n += 1\n"
+        "print(n, flush=True)"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", script, socket_path],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        sent = int(process.stdout.readline())
+        for _ in range(sent):
+            read_span(receiver)
+        assert "dropped=0 unavailable=0 full=0" in process.stderr.read()
 
 
 def test_none_mode_does_no_tracing_work(receiver, socket_path):
