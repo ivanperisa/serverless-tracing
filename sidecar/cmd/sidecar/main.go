@@ -1,8 +1,6 @@
 // Command sidecar reads spans from a Unix datagram socket and exports them.
 //
 // Requirements: docs/plan.md, section 4.3 (SC1–SC8). Status: docs/plan-status.md.
-//
-
 package main
 
 import (
@@ -13,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -37,9 +36,9 @@ type config struct {
 }
 
 type counters struct {
-	received int
-	exported int
-	dropped  int
+	received atomic.Int64
+	exported atomic.Int64
+	dropped  atomic.Int64
 }
 
 func main() {
@@ -81,10 +80,12 @@ func main() {
 
 func run(ctx context.Context, socketPath string, exporter *otlp.Exporter) error {
 	cfg := loadConfig()
+
 	if err := os.Remove(socketPath); err != nil &&
 		!errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+
 	conn, err := net.ListenUnixgram(
 		"unixgram",
 		&net.UnixAddr{Name: socketPath, Net: "unixgram"},
@@ -92,11 +93,12 @@ func run(ctx context.Context, socketPath string, exporter *otlp.Exporter) error 
 	if err != nil {
 		return err
 	}
-	defer func(conn *net.UnixConn) {
-		err := conn.Close()
-		if err != nil {
+	defer func() {
+		if err := conn.Close(); err != nil {
+			slog.Warn("socket close failed", "error", err)
 		}
-	}(conn)
+	}()
+
 	if err := os.Chmod(socketPath, 0o666); err != nil {
 		return err
 	}
@@ -110,112 +112,117 @@ func run(ctx context.Context, socketPath string, exporter *otlp.Exporter) error 
 		"shutdown_quiet", cfg.shutdownQuiet,
 	)
 
-	buffer := make([]span.Span, 0, cfg.bufferCapacity)
 	stats := counters{}
+	spans := make(chan span.Span, cfg.bufferCapacity)
+	exportDone := make(chan struct{})
+
+	go func() {
+		defer close(exportDone)
+
+		batch := make([]span.Span, 0, cfg.batchSize)
+		ticker := time.NewTicker(cfg.flushInterval)
+		defer ticker.Stop()
+
+		flush := func() {
+			if len(batch) == 0 {
+				return
+			}
+
+			current := batch
+			batch = make([]span.Span, 0, cfg.batchSize)
+
+			if err := exportWithRetry(current, exporter, cfg); err != nil {
+				stats.dropped.Add(int64(len(current)))
+				slog.Warn("dropping batch after failed exports",
+					"spans", len(current),
+					"error", err,
+				)
+				return
+			}
+
+			stats.exported.Add(int64(len(current)))
+		}
+
+		for {
+			select {
+			case s, ok := <-spans:
+				if !ok {
+					flush()
+					return
+				}
+
+				batch = append(batch, s)
+				if len(batch) >= cfg.batchSize {
+					flush()
+				}
+
+			case <-ticker.C:
+				flush()
+			}
+		}
+	}()
+
 	datagram := make([]byte, maxDatagramSize)
-	lastFlush := time.Now()
 	shuttingDown := false
-	shutdownFlushed := false
 	shutdownStarted := time.Time{}
 	lastReceived := time.Time{}
 
-	flush := func() {
-		if len(buffer) == 0 {
-			return
-		}
-
-		batch := buffer
-		buffer = make([]span.Span, 0, cfg.bufferCapacity)
-		if err := exportWithRetry(
-			batch,
-			exporter,
-			cfg,
-		); err != nil {
-			stats.dropped += len(batch)
-			slog.Warn("dropping batch after failed exports",
-				"spans", len(batch),
-				"error", err,
-			)
-		} else {
-			stats.exported += len(batch)
-		}
-		lastFlush = time.Now()
-	}
-
-	defer func() {
-		slog.Info("sidecar span counts",
-			"received", stats.received,
-			"exported", stats.exported,
-			"dropped", stats.dropped,
-		)
-	}()
+	var readErr error
 
 	for {
 		if ctx.Err() != nil && !shuttingDown {
 			shuttingDown = true
-			shutdownFlushed = false
 			shutdownStarted = time.Now()
 			lastReceived = shutdownStarted
 			slog.Info("shutdown requested; draining socket")
 		}
+
 		if shuttingDown &&
 			time.Since(lastReceived) >= cfg.shutdownQuiet {
-			if shutdownFlushed {
-				slog.Info("socket drained; shutdown complete",
-					"shutdown_duration", time.Since(shutdownStarted),
-				)
-				return nil
-			}
-			flush()
-			shutdownFlushed = true
-			lastReceived = time.Now()
-			continue
-		}
-
-		if len(buffer) > 0 &&
-			time.Since(lastFlush) >= cfg.flushInterval {
-			flush()
+			break
 		}
 
 		if err := conn.SetReadDeadline(
 			time.Now().Add(readPollInterval),
 		); err != nil {
-			return err
+			readErr = err
+			break
 		}
-		n, err := conn.Read(datagram)
 
+		n, err := conn.Read(datagram)
 		if err != nil {
 			var netErr net.Error
-
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				continue
 			}
-			flush()
-			if shuttingDown {
-				return nil
-			}
-			return err
+
+			readErr = err
+			break
 		}
 
-		stats.received++
+		stats.received.Add(1)
 		lastReceived = time.Now()
-		if shuttingDown {
-			shutdownFlushed = false
-		}
+
 		s, err := span.Parse(datagram[:n])
 		if err != nil {
-			stats.dropped++
+			stats.dropped.Add(1)
 			slog.Warn("dropping malformed span", "error", err)
 			continue
 		}
-		if len(buffer) >= cfg.bufferCapacity {
-			flush()
-		}
-		buffer = append(buffer, s)
-		if len(buffer) >= cfg.batchSize {
-			flush()
-		}
+
+		spans <- s
 	}
+
+	close(spans)
+	<-exportDone
+
+	slog.Info("sidecar span counts", "received", stats.received.Load(), "exported", stats.exported.Load(), "dropped", stats.dropped.Load())
+
+	if shuttingDown {
+		slog.Info("socket drained; shutdown complete", "shutdown_duration", time.Since(shutdownStarted))
+	}
+
+	return readErr
 }
 
 func exportWithRetry(

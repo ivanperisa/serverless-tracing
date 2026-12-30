@@ -69,7 +69,7 @@ func TestRunExportsSpansFromSocket(t *testing.T) {
 	defer func(path string) {
 		err := os.RemoveAll(path)
 		if err != nil {
-
+			t.Errorf("remove temporary directory: %v", err)
 		}
 	}(dir)
 	socketPath := filepath.Join(dir, "s.sock")
@@ -95,7 +95,7 @@ func TestRunExportsSpansFromSocket(t *testing.T) {
 	defer func(conn net.Conn) {
 		err := conn.Close()
 		if err != nil {
-
+			t.Errorf("close socket connection: %v", err)
 		}
 	}(conn)
 	if _, err := conn.Write([]byte("not json")); err != nil {
@@ -133,6 +133,8 @@ func TestRunExportsSpansFromSocket(t *testing.T) {
 		t.Errorf("unexpected startTimeUnixNano %d", start)
 	}
 
+	// The first export is deliberately blocked. The reader must still
+	// accept another datagram while the exporter is busy.
 	if _, err := conn.Write(example); err != nil {
 		t.Fatalf("send span during shutdown: %v", err)
 	}
