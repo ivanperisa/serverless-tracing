@@ -2,15 +2,15 @@
 
 Requirements: docs/plan.md, section 4.2 (CL1-CL7) and section 6 (modes).
 Walking-skeleton version. See docs/span-contract.md for the wire format.
-
-TODO(CL5): report the drop counter so experiments can use it.
 """
 
+import atexit
 import json
 import os
 import re
 import secrets
 import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -71,6 +71,7 @@ class Tracer:
         if mode is Mode.UDS:
             self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             self._sock.setblocking(False)
+            atexit.register(self._report_dropped)
         self._otel = None
         if mode in (Mode.OTEL_SYNC, Mode.OTEL_BATCH):
             from sltrace._otel import OtelTracer
@@ -82,6 +83,14 @@ class Tracer:
         """Spans dropped because the sidecar was missing or its queue was full."""
         with self._dropped_lock:
             return self._dropped
+
+    def _report_dropped(self) -> None:
+        # Printed even when it is 0, so a missing line means the process was killed.
+        print(
+            f'msg="client span counts" service={self.service} dropped={self.dropped}',
+            file=sys.stderr,
+            flush=True,
+        )
 
     @contextmanager
     def span(self, name: str, traceparent: str | None = None) -> Iterator[Span]:

@@ -254,7 +254,7 @@ All experiments run on a local kind cluster with the demo pipeline. Results come
 ### E2: trace completeness during scale-to-zero (RQ2)
 
 - **Modes:** `otel-sync`, `otel-batch` and `uds`. `otel-batch` is the most relevant comparison, because it holds spans in memory inside the function.
-- **Workload:** a short k6 burst creates pods, then traffic stops until Knative scales them to zero. This is repeated across several runs. For every traced mode, we also stop pods while spans are still pending, for example by configuring a longer batch flush delay (R3).
+- **Workload:** a short k6 burst creates pods, then traffic stops until Knative scales them to zero. This is repeated across several runs. For every traced mode, we also stop pods while spans are still pending, for example by configuring a longer batch flush delay (R3), and kill the function process while spans are pending ([decision 0005](decisions/0005-e2-crash-case.md)).
 - **Metrics:** successful requests (from k6) and the number of spans they should produce. After waiting long enough for export, query Jaeger for the expected spans that arrived and the requests with complete traces. Report whether the function flushes the OpenTelemetry SDK on SIGTERM (R3).
 - **Complete trace:** every span expected for one order, from both functions, has arrived in Jaeger.
 - **Query timing:** Jaeger is queried only after every order has reached PostgreSQL and a fixed margin has passed, and each expected span is counted once (R7).
