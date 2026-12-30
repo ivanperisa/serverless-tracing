@@ -48,9 +48,10 @@ def load_runs(directories):
 def load_span_counts(directories, runs):
     """Return (name, counts) of every uds deployment in E1 and E3, and of every uds run in E2."""
     counts = [
-        (path.stem, json.loads(path.read_text(encoding="utf-8")))
+        (f"{directory.name}/{entry['name']}", entry)
         for directory in directories
         for path in sorted(directory.glob("*-spans.json"))
+        for entry in [json.loads(path.read_text(encoding="utf-8"))]
     ]
     return counts + [(run["name"], run["span_counts"]) for run in runs if run.get("span_counts")]
 
@@ -424,23 +425,26 @@ def report_span_counts(counts):
         return []
     rows = []
     for name, entry in counts:
-        client, sidecar = entry["client"], entry["sidecar"]
-
-        def cell(part, key):
-            return part.get(key, "unknown")
-
         missing = entry["containers_without_counts"]
+
+        def cell(part, key, missing=missing, entry=entry):
+            if key not in entry[part]:
+                return "unknown"
+            # Without the counts of every container, the sum is only a lower bound.
+            of_part = [name for name in missing if (".sidecar." in name) == (part == "sidecar")]
+            return f"≥ {entry[part][key]}" if of_part else entry[part][key]
+
         rows.append(
             [name, "unknown" if entry["expected"] is None else entry["expected"]]
-            + [cell(client, key) for key in ("unavailable", "full", "resent")]
-            + [cell(sidecar, key) for key in ("received", "exported", "dropped")]
+            + [cell("client", key) for key in ("unavailable", "full", "resent")]
+            + [cell("sidecar", key) for key in ("received", "exported", "dropped")]
             + ["unknown" if entry["unexplained"] is None else entry["unexplained"], len(missing)]
         )
     return [
         "## Span counts of uds\n",
         "Counted by the client and the sidecar. In E1 and E3 they cover a whole deployment, "
-        "warm-ups included. A killed function can't log its counts, so E2's crash case has "
-        "unknown values.\n",
+        "warm-ups included. A killed function can't log its counts, so in E2's crash case the "
+        "client's counts are only a lower bound (≥).\n",
         table(
             ["Run", "Expected", "Client: no sidecar", "Client: full", "Client: resent"]
             + ["Sidecar: received", "Sidecar: exported", "Sidecar: dropped"]

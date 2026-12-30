@@ -18,7 +18,7 @@ The plan's two cases stay unchanged. The report presents the three cases separat
 
 ## Consequences
 
-- E2 can show the difference that RQ2 is about, not only a tie.
+- E2 can show the difference that RQ2 is about, not only a tie. In a trial on 30 December with 20 orders per mode, `otel-batch` delivered 0 of 80 spans after the crash, and `otel-sync` and `uds` delivered all 80.
 - The crash case is our addition, so the report has to say that it isn't in the proposal and why we added it.
 - E2 takes about a third longer.
 - The runner needs `docker` on the machine that runs it, which every member already has for `make build`.

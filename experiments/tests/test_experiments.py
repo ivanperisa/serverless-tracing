@@ -226,6 +226,15 @@ def test_a_killed_container_has_unknown_counts(tmp_path):
     assert counts["client"] == {} and counts["unexplained"] is None
 
 
+def test_incomplete_counts_are_shown_as_a_lower_bound(tmp_path):
+    # In E2's crash case, the restarted function logs counts, but the killed one can't.
+    write_logs(tmp_path, a_sidecar=SIDECAR.format(40, 40), a_function="INFO: killed\n")
+    (tmp_path / "a.function.1.log").write_text(CLIENT.format(0, 0))
+    counts = common.span_counts(tmp_path, orders=10)
+    row = analyze.report_span_counts([("crash", counts)])[-1].splitlines()[2]
+    assert row == "| crash | 40 | ≥ 0 | ≥ 0 | ≥ 7 | 40 | 40 | 0 | unknown | 1 |"
+
+
 @pytest.fixture
 def series(tmp_path, monkeypatch):
     monkeypatch.setattr(common, "RESULTS_DIR", tmp_path)
