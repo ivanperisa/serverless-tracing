@@ -62,22 +62,22 @@ def collect(mode, start, end, step):
 
 
 def capped_functions(prometheus, revisions, max_scale):
-    """Warn when a function reached max-scale, because the cap may then hide replicas (K6, K7)."""
+    """Warn when Knative wanted more pods than max-scale allows, so that the cap hid replicas
+    (K6, K7). The desired count isn't capped, so reaching the cap alone is fine."""
     warnings = []
     for function, revision in revisions.items():
         highest = max(
             (
                 float(value)
-                for query in ("desired_replicas", "replicas")
-                for entry in prometheus[query]
+                for entry in prometheus["desired_replicas"]
                 if entry["metric"].get("kn_revision_name") == revision
                 for _, value in entry["values"]
             ),
             default=0,
         )
-        if max_scale and highest >= max_scale:
+        if max_scale and highest > max_scale:
             warnings.append(
-                f"{function} reached max-scale ({max_scale} pods), so the cap may hide replicas"
+                f"Knative wanted {highest:.0f} pods of {function}, but max-scale is {max_scale}"
             )
     return warnings
 
@@ -204,7 +204,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     common.add_common_arguments(parser, common.MODES, runs=4)
     parser.add_argument(
-        "--rates", type=common.int_list, default=[10, 25, 50, 75, 100], help="requests/s"
+        "--rates", type=common.int_list, default=[10, 25, 50, 75, 100, 150], help="requests/s"
     )
     parser.add_argument("--step-duration", type=common.duration, default="2m")
     parser.add_argument("--ramp-duration", type=common.duration, default="10s")

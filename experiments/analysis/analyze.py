@@ -319,7 +319,7 @@ def sidecar_rss_peak(run):
 
 
 def jaeger_peak(run):
-    """Jaeger's highest memory in MB. Its limit is 537 MB, and it restarts when it gets there."""
+    """Jaeger's highest memory in MB. Its limit is 1074 MB, and it restarts when it gets there."""
     points = samples(run["prometheus"].get("jaeger_memory_bytes", []))
     return max(value for _, value in points) / MB if points else None
 

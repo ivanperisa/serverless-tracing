@@ -78,7 +78,7 @@ Last updated: 30 December 2026.
 | PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is pinned. |
 | PF8 | Skeleton | `experiments/common.py` | Every experiment writes a `metadata.json` with the commit, machine, Docker memory and date. Not yet used for a final run. |
 | PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. The client's and the sidecar's span counts come from their shutdown logs, in every experiment (CL5, SC6). |
-| PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). In E3's trials on 30 December, no mode needed a second pod up to 100 req/s, but `otel-sync` did from 150 req/s. The team has to decide what to change (R6). The runners' `min-scale` and `max-scale` are in decision 0007 (proposed). |
+| PF10 | Open | `deploy/functions/base/` | Provisional target 1, burst capacity 0, set for every mode (decision 0003). In E3's trials on 30 December, no mode needed a second pod up to 100 req/s, but `otel-sync` did from 150 req/s. Decision 0007 proposes to keep the target and add 150 req/s to E3 (R6). The runners' `min-scale` and `max-scale` are in decision 0007 (proposed). |
 
 ## KPIs (K) and experiments (E), WS-experiments
 
@@ -86,7 +86,7 @@ Last updated: 30 December 2026.
 |---|---|---|---|
 | E1 | Skeleton | `experiments/exp1-latency/`, `experiments/analysis/` | Short trials on the cluster on 28 and 30 December, the second with an interruption and `--resume`. Needs a full rehearsal, then the final runs. |
 | E2 | Skeleton | `experiments/exp2-scale-zero/`, `experiments/analysis/` | Three cases, the third from decision 0005. All three passed a trial on the cluster on 30 December, with 1 run and 20 orders per mode. Needs a full rehearsal, then the final runs. |
-| E3 | Skeleton | `experiments/exp3-resources/`, `experiments/analysis/` | One full repetition at 10–100 req/s on 30 December, on Jonathan's laptop. `uds` lost none of 138,596 spans, but no mode needed a second pod (R6). Needs a decision on that and a rehearsal on the reference machine, then the final runs. |
+| E3 | Skeleton | `experiments/exp3-resources/`, `experiments/analysis/` | One full repetition at 10–100 req/s on 30 December, on Jonathan's laptop. `uds` lost none of 138,596 spans, but no mode needed a second pod (R6). Decision 0007 (proposed) adds 150 req/s, where `otel-sync` did. Needs a rehearsal on the reference machine, then the final runs. |
 | K1 | Skeleton | `experiments/analysis/analyze.py` | Also reported without the Kafka publish (R5). Waits for the final runs. |
 | K2 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |
 | K3 | Skeleton | `experiments/analysis/analyze.py` | Waits for the final runs. |

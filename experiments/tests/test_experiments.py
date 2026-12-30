@@ -138,17 +138,23 @@ def test_k7_integrates_function_and_sidecar_memory():
     assert analyze.k7(run, "function", "sidecar") == pytest.approx(3000)
 
 
-def test_e3_warns_when_a_function_reaches_the_cap():
+@pytest.mark.parametrize(("wanted", "warned"), [("5", False), ("9", True)])
+def test_e3_warns_only_when_knative_wanted_more_pods_than_the_cap(wanted, warned):
     def series(revision, values):
         return {"metric": {"kn_revision_name": revision}, "values": [[0, v] for v in values]}
 
     prometheus = {
-        "desired_replicas": [series("api-1", ["1", "5"]), series("writer-1", ["1", "2"])],
-        "replicas": [series("api-1", ["1", "4"]), series("old-revision", ["9"])],
+        "desired_replicas": [
+            series("api-1", ["1", wanted]),
+            series("writer-1", ["1", "2"]),
+            series("old-revision", ["9"]),
+        ],
+        "replicas": [series("api-1", ["1", "5"])],
     }
     revisions = {"order-api": "api-1", "order-writer": "writer-1"}
     warnings = run_e3.capped_functions(prometheus, revisions, 5)
-    assert len(warnings) == 1 and warnings[0].startswith("order-api")
+    assert bool(warnings) == warned
+    assert all("order-api" in warning for warning in warnings)
 
 
 def test_poll_retries_after_a_failed_call(monkeypatch):

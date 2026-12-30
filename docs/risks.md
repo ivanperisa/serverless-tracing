@@ -136,7 +136,7 @@ Each range runs from the lowest to the highest of the three runs. The response t
   | 200 | `uds` | 0.39 | 1 | 1 | about 120, falls behind |
 
   `uds` lost none of 193,996 spans. `order-api` briefly had 5 pods with `otel-sync`. Knative never wanted more than 5, so the cap didn't hide any. At 200 req/s, `order-writer` can't keep up in either mode, because Kafka delivers one message at a time, so that rate measures the Kafka consumer as well.
-- **Open:** the team has to choose between adding 150 req/s to E3, a lower target, and reporting that no replicas were avoided at up to 100 req/s. With 150 req/s added, Jaeger would hold about 52,000 traces per run. It needed 381 MB for 48,500 `otel-sync` traces, so its limit of 512 MiB (537 MB) should rise for every mode, to leave a safe margin.
+- **Proposed:** E3 also runs at 150 req/s, the target stays at 1, and Jaeger's memory limit rises to 1 GiB for every mode ([decision 0007](decisions/0007-experiment-settings.md)). The rehearsal on the reference machine has to confirm the effect.
 
 ## R7: late spans counted as lost
 

@@ -8,7 +8,7 @@ import { Counter } from 'k6/metrics';
 
 const acceptedRequests = new Counter('accepted_requests');
 
-const rates = (__ENV.RATES || '10,25,50,75,100').split(',').map(Number);
+const rates = (__ENV.RATES || '10,25,50,75,100,150').split(',').map(Number);
 const stepDuration = __ENV.STEP_DURATION || '2m';
 const rampDuration = __ENV.RAMP_DURATION || '10s';
 

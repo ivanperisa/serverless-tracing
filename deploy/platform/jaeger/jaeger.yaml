@@ -35,7 +35,8 @@ spec:
               cpu: 100m
               memory: 128Mi
             limits:
-              memory: 512Mi
+              # It keeps every trace of a run in memory. E3 needs about 400 MB (decision 0007).
+              memory: 1Gi
 ---
 apiVersion: v1
 kind: Service
