@@ -48,6 +48,8 @@ python3 experiments/exp1-latency/run_e1.py --resume experiments/results/<directo
 
 `--resume` always uses the settings of the first start. It refuses to continue on another commit or machine, because those runs wouldn't be comparable.
 
+Close every other program before a series, and leave the machine alone until it ends. In a trial, another program made the p95 of `otel-sync` five times as high, and no warning pointed to it. Repeat a run that is far off the other repetitions.
+
 Don't average in a run whose warning says that requests failed or that Jaeger restarted. Move its `.json` file out of the result directory, and repeat it with `--resume`. If that isn't possible, leave it out with `analyze.py --exclude <run>` and say so in the report.
 
 ### Testing sidecar settings

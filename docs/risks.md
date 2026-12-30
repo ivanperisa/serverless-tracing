@@ -101,6 +101,8 @@ Each range runs from the lowest to the highest of the three runs. The response t
 
 **Reference machine:** Ioana's laptop, Windows 11 with WSL2 and 15 GB for Docker. All three experiments ran there in a trial on 28 December. All final runs use it.
 
+**Finding (30 December): another program on the laptop can change a result completely.** In an E3 trial, something outside the cluster used the CPU during the `otel-sync` run. The load average reached 28, against less than 4 in the other modes. The run took 5 pods and had a p95 of 52.8 ms. Repeated on the quiet laptop, `otel-sync` needed 1 pod, with a p95 of 10.3 ms. The only warning was about the cap on pods. During the final runs, nothing else may run on the reference machine, and a run that is far off the other repetitions has to be repeated.
+
 **Finding (28 December):** in E1's trial, the mean Kafka publish in `order-api` varied between 1.12 and 1.48 ms from one mode to the next. That is more than the overhead of `uds`, which made K1 come out negative. The analysis also reports K1 without the publish, and the client benchmark (CL7) gives the send time directly.
 
 ## R6: autoscaler defaults hide the replica effect
@@ -114,7 +116,14 @@ Each range runs from the lowest to the highest of the three runs. The response t
 - E1 and E3 must start from warm pods, or discard the scale-up period. `min-scale` or a warm-up phase in k6 would do it, with the same setting for every mode (R5).
 - ~~Consider capping the burst with `autoscaling.knative.dev/max-scale`.~~ Done: the runners set `max-scale` 5 for every mode ([decision 0007](decisions/0007-experiment-settings.md), proposed). In E2's trial, without a cap, a burst of 20 requests from zero started 13 pods per function.
 - **Finding (28 December, E3 trial at 5 and 10 req/s):** observed concurrency was 0.02–0.10 per pod, and no mode needed more than one pod. The replica effect, if any, can only show at E3's higher rates.
-- At integration, measure each mode's request duration on the cluster and check that the target makes the replica effect visible.
+- **Finding (30 December, one E3 repetition at 10–100 req/s on Jonathan's laptop, 8 CPU threads, Linux):** no mode needed a second pod, not even `otel-sync` at 100 req/s. The telemetry effect shows only in the concurrency:
+
+  | At 100 req/s | `none` | `otel-sync` | `otel-batch` | `uds` |
+  |---|---|---|---|---|
+  | Concurrency of `order-api` | 0.25 | 0.43 | 0.28 | 0.27 |
+  | Concurrency of `order-writer` | 0.28 | 0.45 | 0.54 | 0.37 |
+
+  With a target of 1, Knative adds a pod at about 0.7, because it aims for 70 % of the target. Decision 0003 says to change the target in this case. **Open:** the team has to choose between higher rates in E3, a lower target, and reporting that no replicas were avoided.
 
 ## R7: late spans counted as lost
 

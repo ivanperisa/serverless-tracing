@@ -26,3 +26,5 @@ Set these annotations in `deploy/functions/base/`, so that both functions get th
 ## Observed
 
 On 24 November, 30 req/s from zero in `uds` mode scaled `order-api` to 28 pods in panic mode before it settled back to 1 pod (see R6 in `docs/risks.md`). The target works as intended once the function is warm. Cold starts, though, need a warm-up or `min-scale` in E1 and E3, and possibly a `max-scale` cap. Decide this at integration.
+
+On 30 December, one repetition of E3 at 10–100 req/s kept every mode at 1 pod. At 100 req/s, `order-api` had a concurrency of 0.43 with `otel-sync` and 0.25 with `none`, and Knative adds a pod at about 0.7. So `otel-sync` doesn't add replicas at E3's rates, and the team has to decide what to change (see R6 in `docs/risks.md`).

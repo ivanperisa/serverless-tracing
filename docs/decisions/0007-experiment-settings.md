@@ -20,5 +20,5 @@ The runners set the scaling values for every mode in the same way. They aren't i
 
 ## Consequences
 
-- E3 shows at most 5 replicas per function. If a mode reaches 5, repeat E3 with a higher cap for every mode.
+- E3 shows at most 5 replicas per function. If a mode reaches 5, repeat E3 with a higher cap for every mode. In an undisturbed trial on 30 December, every mode stayed at 1 pod up to 100 req/s.
 - E1 takes about 4.8 hours of load instead of 3.6, and E3 3.5 hours instead of 2.6.
