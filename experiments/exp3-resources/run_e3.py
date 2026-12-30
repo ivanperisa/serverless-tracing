@@ -28,6 +28,7 @@ QUERIES = {
     "cpu_cores": f"sum by (container) ({CPU % FUNCTION_PODS})",
     "cluster_memory_bytes": f"sum({MEMORY}{{{ANY_CONTAINER}}})",
     "cluster_cpu_cores": f"sum({CPU % ANY_CONTAINER})",
+    "jaeger_memory_bytes": f'sum({MEMORY}{{namespace="observability",container="jaeger"}})',
     "concurrency": f'kn_revision_concurrency_stable{{k8s_namespace_name="{common.NAMESPACE}"}}',
     "desired_replicas": f'kn_revision_pods_desired{{k8s_namespace_name="{common.NAMESPACE}"}}',
     "replicas": f'kn_revision_pods_count{{k8s_namespace_name="{common.NAMESPACE}"}}',
@@ -90,9 +91,9 @@ def step_windows(start, rates, ramp, step):
     return windows
 
 
-def measure(args, host, mode, revisions, repetition, directory):
-    name = f"{mode}-run{repetition}"
-    tag = f"{directory.name}-{name}"
+def measure(args, host, mode, revisions, name, repetition, directory):
+    """Run the load once and write the result. Return the number of orders, warm-up included."""
+    tag = common.run_tag(directory, name)
     print(f"\n--- {name}", flush=True)
     env = {
         "TARGET": f"{args.gateway}/orders",
@@ -128,6 +129,7 @@ def measure(args, host, mode, revisions, repetition, directory):
     load = common.load_summary(metrics)
     images = common.image_ids()
     stored = common.wait_for_orders(tag, load["accepted"], args.drain_timeout)
+    drain_seconds = time.time() - end
     traces, trace_warning = common.check_traces(args, mode, tag)
 
     warnings = common.load_warnings(load)
@@ -157,6 +159,7 @@ def measure(args, host, mode, revisions, repetition, directory):
             "steps": windows,
             "load": load,
             "stored_orders": stored,
+            "drain_seconds": drain_seconds,
             "traces": traces,
             "prometheus": prometheus,
             "images": images,
@@ -165,24 +168,41 @@ def measure(args, host, mode, revisions, repetition, directory):
     )
     for warning in warnings:
         print(f"WARNING: {warning}", flush=True)
+    return warmup_accepted + load["accepted"]
+
+
+def measure_mode(args, mode, name, repetition, directory):
+    overlay = directory / f"deploy-{mode}"
+    environment = common.sidecar_env(args, mode)
+    revisions = common.deploy(mode, overlay, 1, args.max_scale, sidecar_env=environment)
+    host = common.order_api_host()
+    logs_directory = directory / f"{name}-{time.time_ns()}-logs"
+    with common.LogFollower(logs_directory) as logs:
+        common.check_pipeline(args.gateway, host, mode)
+        orders = 1 + measure(args, host, mode, revisions, name, repetition, directory)
+        if mode == "uds":  # The client and the sidecar log their counts when they stop.
+            logs.before_stop()
+            common.stop_pods(args.scale_down_timeout)
+    if mode == "uds":
+        common.save_span_counts(directory, name, logs_directory, orders)
 
 
 def experiment(args):
     # Fails right away if the cluster has no Prometheus.
     query_prometheus("up", time.time() - 60, time.time(), args.prometheus_step)
-    directory = common.new_experiment("e3", vars(args))
+    series = common.Series("e3", args)
     for repetition in range(1, args.runs + 1):
         for mode in common.mode_order(args.modes, repetition):
-            revisions = common.deploy(mode, directory / f"deploy-{mode}", 1, args.max_scale)
-            host = common.order_api_host()
-            common.check_pipeline(args.gateway, host, mode)
-            measure(args, host, mode, revisions, repetition, directory)
-    print(f"\nE3 finished. Next: python3 experiments/analysis/analyze.py {directory}")
+            name = f"{mode}-run{repetition}"
+            if not series.done(name):
+                with series.attempt(name):
+                    measure_mode(args, mode, name, repetition, series.directory)
+    series.finish()
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    common.add_common_arguments(parser, common.MODES)
+    common.add_common_arguments(parser, common.MODES, runs=4)
     parser.add_argument(
         "--rates", type=common.int_list, default=[10, 25, 50, 75, 100], help="requests/s"
     )
@@ -193,6 +213,9 @@ def parse_args():
     parser.add_argument("--prometheus-step", type=common.positive_int, default=5, help="seconds")
     parser.add_argument("--scrape-margin", type=int, default=45, help="seconds")
     parser.add_argument("--drain-timeout", type=common.positive_int, default=600, help="seconds")
+    parser.add_argument(
+        "--scale-down-timeout", type=common.positive_int, default=600, help="seconds"
+    )
     common.add_trace_check_arguments(parser)
     return parser.parse_args()
 

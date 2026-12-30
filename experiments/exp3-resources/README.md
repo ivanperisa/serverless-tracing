@@ -35,8 +35,10 @@ The Grafana dashboard **Serverless tracing** shows all of these. The Knative met
 **Choices:**
 
 - **Cold starts:** `min-scale` is 1 for every mode, and 2 minutes at the lowest rate are discarded before each run (R6).
-- **Window:** K7 covers the whole run, including the short ramps. K6's table uses only the time at a constant rate.
+- **Window:** K7 covers the whole run, including the short ramps. K6's table uses only the time at a constant rate, without the first 60 s of each step: Knative averages concurrency over 60 s, so until then it still shows the previous rate.
 - **Units:** 1 GB is 10⁹ bytes and 1 MB is 10⁶ bytes.
+- **`order-writer`:** Kafka delivers to it one message at a time, because the topic has one partition. Its concurrency can't rise above about 1, so the replica effect shows mainly in `order-api`. If it can't keep up, orders wait in Kafka. The result records how long it needs to catch up after the load.
+- **Jaeger:** its peak memory is reported, because it restarts and loses its traces at 512 MiB.
 - **K5:** the highest RSS that any single sidecar reached in a run.
 - The runner queries Prometheus through the Kubernetes API, so no port-forward is needed. It stops if a metric is missing.
 - **Cap on pods:** at most 5 per function, the same for every mode. A run in which a function reaches the cap gets a warning, because the cap could then hide the extra replicas that K6 and K7 look for. If that happens, rerun with a higher `--max-scale`.

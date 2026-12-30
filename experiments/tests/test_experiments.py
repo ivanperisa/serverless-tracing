@@ -1,5 +1,7 @@
 """Run with: client/.venv/bin/pytest experiments/tests"""
 
+import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -163,13 +165,124 @@ def test_poll_retries_after_a_failed_call(monkeypatch):
 
 
 def test_crash_counts_a_removed_pod_as_restarted(monkeypatch):
-    calls = iter([{"a": 0, "b": 0}, {"a": 1}])  # Pod b scaled down after the kill.
-    monkeypatch.setattr(run_e2, "function_restarts", lambda: next(calls))
+    # Pod b scaled down after the kill.
+    calls = iter([{"a": (0, True), "b": (0, True)}, {"a": (1, True)}])
+    monkeypatch.setattr(run_e2, "function_containers", lambda: next(calls))
     monkeypatch.setattr(
         common, "kubectl_json", lambda *_: {"items": [{"metadata": {"name": "node"}}]}
     )
     monkeypatch.setattr(common, "output", lambda *_, **__: "killed\nkilled\n")
     assert run_e2.crash_functions(timeout=5) == 2
+
+
+def function_pod(name, state, restarts):
+    status = {"name": "function", "restartCount": restarts, "state": {state: {}}}
+    return {"metadata": {"name": name}, "status": {"containerStatuses": [status]}}
+
+
+def test_crash_waits_until_the_function_runs_again(monkeypatch):
+    states = [("running", 0), ("running", 0), ("terminated", 0), ("waiting", 1), ("running", 1)]
+    pods = iter([[function_pod("a", *state)] for state in states])
+    monkeypatch.setattr(common, "function_pods", lambda: next(pods))
+    monkeypatch.setattr(
+        common, "kubectl_json", lambda *_: {"items": [{"metadata": {"name": "node"}}]}
+    )
+    monkeypatch.setattr(common, "output", lambda *_, **__: "killed\n")
+    monkeypatch.setattr(common.time, "sleep", lambda _: None)
+    assert run_e2.crash_functions(timeout=60) == 1
+    assert next(pods, None) is None  # It looked until the last state.
+
+
+def write_logs(directory, **logs):
+    for name, text in logs.items():
+        pod, container = name.split("_")
+        (directory / f"{pod}.{container}.0.log").write_text(text)
+
+
+CLIENT = 'msg="client span counts" service=order-api dropped={} unavailable={} full=0 resent=7\n'
+SIDECAR = "2026/12/30 INFO sidecar span counts received={} exported={} dropped=0\n"
+
+
+def test_span_counts_add_up_over_pods(tmp_path):
+    write_logs(
+        tmp_path,
+        a_function="INFO: started\n" + CLIENT.format(3, 3),
+        a_sidecar=SIDECAR.format(17, 17),
+        b_function=CLIENT.format(0, 0),
+        b_sidecar=SIDECAR.format(18, 18),
+    )
+    counts = common.span_counts(tmp_path, orders=10)
+    assert counts["expected"] == 40
+    assert counts["client"] == {"dropped": 3, "unavailable": 3, "full": 0, "resent": 14}
+    assert counts["sidecar"]["received"] == 35
+    assert counts["unexplained"] == 2
+    assert len(common.span_count_warnings(counts)) == 2
+
+
+def test_a_killed_container_has_unknown_counts(tmp_path):
+    write_logs(tmp_path, a_function="INFO: started\n", a_sidecar=SIDECAR.format(40, 40))
+    counts = common.span_counts(tmp_path, orders=10)
+    assert counts["containers_without_counts"] == ["a.function.0"]
+    assert counts["client"] == {} and counts["unexplained"] is None
+
+
+@pytest.fixture
+def series(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "RESULTS_DIR", tmp_path)
+    facts = {"commit": "abc", "uncommitted_changes": [], "machine": "m", "docker_memory_bytes": 1}
+    monkeypatch.setattr(common, "metadata", lambda: {"date": "today", **facts})
+
+    def start(resume=None, **settings):
+        return common.Series("e1", argparse.Namespace(resume=resume, **settings))
+
+    return start, facts
+
+
+def test_a_failed_run_does_not_end_the_series(series):
+    first = series[0](rates=[10, 30])
+    with first.attempt("a"):
+        raise common.ExperimentError("one slow pod")
+    with first.attempt("b"):
+        common.write_json(first.directory / "b.json", {})
+    assert first.failed == ["a"] and first.done("b") and not first.done("a")
+    [failure] = (first.directory / "failures.jsonl").read_text().splitlines()
+    assert json.loads(failure)["run"] == "a"
+    with pytest.raises(common.SeriesAborted, match="--resume"):
+        first.finish()
+
+
+def test_repeated_failures_abort_even_inside_another_attempt(series):
+    first = series[0]()
+    with pytest.raises(common.SeriesAborted):
+        for _ in range(3):
+            with first.attempt("mode"):  # E1 has one attempt per mode around those per rate.
+                with first.attempt("rate"):
+                    raise common.ExperimentError("no cluster")
+
+
+def test_resume_uses_the_first_settings_and_the_same_commit(series):
+    start, facts = series
+    first = start(rates=[10, 30])
+    second = start(resume=first.directory, rates=[99])
+    assert second.args.rates == [10, 30] and second.directory == first.directory
+    facts["commit"] = "def"
+    with pytest.raises(common.ExperimentError, match="commit"):
+        start(resume=first.directory, rates=[10, 30])
+
+
+def test_wrong_cluster_is_refused(monkeypatch):
+    monkeypatch.setattr(common, "output", lambda *_, **__: "k3d-other\n")
+    with pytest.raises(common.ExperimentError, match="kind-sltrace"):
+        common.check_context()
+
+
+def test_sidecar_settings_only_reach_uds():
+    parser = argparse.ArgumentParser()
+    common.add_common_arguments(parser, common.MODES, runs=4)
+    args = parser.parse_args(["--sidecar-env", "SLTRACE_BATCH_SIZE=512"])
+    assert args.runs == 4
+    assert common.sidecar_env(args, "uds") == [("SLTRACE_BATCH_SIZE", "512")]
+    assert common.sidecar_env(args, "otel-batch") == []
 
 
 def test_kpi_shows_missing_repetitions():
@@ -180,10 +293,13 @@ def test_kpi_shows_missing_repetitions():
 
 def test_e3_steps_are_matched_by_rate():
     def run(rates, value):
-        steps = [{"rate": rate, "start": 10 * i, "end": 10 * i + 9} for i, rate in enumerate(rates)]
+        steps = [
+            {"rate": rate, "start": 120 * i, "end": 120 * i + 119} for i, rate in enumerate(rates)
+        ]
+        # The first 60 s of a step still show the previous rate, so they must not count.
         series = {
             "metric": {"kn_revision_name": "r"},
-            "values": [[t, str(value)] for t in range(0, 40)],
+            "values": [[t, str(value if t % 120 >= 60 else 100)] for t in range(0, 240)],
         }
         prometheus = {query: [series] for query in ("concurrency", "desired_replicas", "replicas")}
         return {

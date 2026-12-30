@@ -10,22 +10,23 @@ Each experiment answers one research question. The [plan](../docs/plan.md#10-exp
 
 ## Running
 
-Set up the cluster once. The runners deploy the modes themselves, so `make deploy` is only needed for `make smoke`.
+E1 and E2 don't need Prometheus, so run them first, on the smaller cluster. The runners deploy the modes themselves, so `make deploy` is only needed for `make smoke`.
 
 ```bash
-make up-full && make build && make deploy && make deploy-eventing && make smoke
+make up-kafka && make build && make deploy && make deploy-eventing && make smoke
 ```
 
-Then run an experiment and the analysis. `python3 <runner> --help` lists every setting.
+Then run the experiments and the analysis. `make up-full` adds Prometheus to the same cluster for E3. `python3 <runner> --help` lists every setting.
 
 ```bash
 python3 experiments/exp1-latency/run_e1.py
 python3 experiments/exp2-scale-zero/run_e2.py
+make up-full
 python3 experiments/exp3-resources/run_e3.py
 python3 experiments/analysis/analyze.py
 ```
 
-Try a short version first:
+Try a short version first. E3's table per rate needs steps longer than 1 minute:
 
 ```bash
 python3 experiments/exp1-latency/run_e1.py --runs 1 --rates 10 --duration 30s --warmup 15s
@@ -33,11 +34,27 @@ python3 experiments/exp2-scale-zero/run_e2.py --runs 1 --requests 20 --cases sca
 python3 experiments/exp3-resources/run_e3.py --runs 1 --rates 5,10 --step-duration 1m --warmup 30s
 ```
 
-With the default settings, the load alone takes about 3.6 hours in E1 and 2.6 hours in E3. Redeploying and waiting for pods to stop comes on top. E2 spends nearly all its time waiting for pods to stop, several minutes per run, with 27 runs.
+With the default settings, the load alone takes about 4.8 hours in E1 and 3.5 hours in E3. Redeploying and waiting for pods to stop comes on top. E2 spends nearly all its time waiting for pods to stop, several minutes per run, with 27 runs.
 
 If the Knative gateway isn't at `http://localhost:8080`, for example because you use a port-forward, pass `--gateway`. The runners ask Knative for the host name of `order-api`.
 
-The unit tests need no cluster:
+### When a run fails
+
+A failed run is written to `failures.jsonl`, and the other runs go on. After 3 failures in a row, the experiment stops. Fix the cause, and then run only what is missing:
+
+```bash
+python3 experiments/exp1-latency/run_e1.py --resume experiments/results/<directory>
+```
+
+`--resume` always uses the settings of the first start. It refuses to continue on another commit or machine, because those runs wouldn't be comparable.
+
+Don't average in a run whose warning says that requests failed or that Jaeger restarted. Move its `.json` file out of the result directory, and repeat it with `--resume`. If that isn't possible, leave it out with `analyze.py --exclude <run>` and say so in the report.
+
+### Testing sidecar settings
+
+`--sidecar-env SLTRACE_BATCH_SIZE=512` sets a sidecar variable for one series, in `uds` mode only (SC8). Use it to choose the final values, not in the final runs.
+
+The unit tests need no cluster. `make test` runs them too:
 
 ```bash
 client/.venv/bin/pytest experiments/tests
@@ -47,9 +64,11 @@ client/.venv/bin/pytest experiments/tests
 
 - **Same settings for every mode.** A runner writes a Kustomize layer on top of a mode's overlay, and keeps it in the result directory. It adds the same `min-scale` and `max-scale` to every mode (PF10, R5). E1 and E3 use `min-scale` 1, and E2 uses 0. `max-scale` is 5 everywhere.
 - **No leftovers.** A run starts once the previous revision's pods are gone, and all its earlier orders are in PostgreSQL. E1 and E3 also restart Jaeger before each run, because it keeps every trace in memory and has a 512 MiB limit.
-- **Rotating order.** Each repetition runs every mode once and starts with a different one, so a laptop that heats up doesn't favour a mode (R5).
+- **Rotating order.** Each repetition runs every mode once and starts with a different one, so a laptop that heats up doesn't favour a mode (R5). E1 and E3 have 4 repetitions, and E2 has 3, so that every mode takes every position once.
 - **Checks.** A run that isn't comparable, for example because requests failed or Jaeger restarted, gets a warning in its result file. The analysis lists those runs first.
 - **Lost spans in E1 and E3.** After each run in a traced mode, the runner takes 300 random orders of the run from PostgreSQL and checks their traces in Jaeger. If spans are missing, the run gets a warning. E2 checks every order.
+- **Span counts of `uds`.** The client and the sidecar log their counts when they stop (CL5, SC6). The runners save the logs, and in E1 and E3 they stop the pods after a mode's last run to get them. The analysis compares the counts with the expected spans.
+- **Right cluster.** The runners stop unless kubectl points to `kind-sltrace`.
 - **Short failures.** A failed `kubectl` or `psql` call is tried again, so that a slow answer from the cluster doesn't end hours of measurements.
 
 ## Results
@@ -60,6 +79,9 @@ Every execution creates `experiments/results/<experiment>-<date>-<time>/`, which
 |---|---|
 | `metadata.json` | Settings, commit, uncommitted changes, machine, Docker memory and date (PF8) |
 | `<mode>-…-run<number>.json` | The result of one run, read by the analysis |
+| `…-spans.json`, `…-logs/` | Span counts and logs of a `uds` deployment in E1 and E3. E2 has the counts in each run's result |
+| `send-path.json` | E1 only: the UDS send time, measured in the functions' image |
+| `failures.jsonl` | Runs that failed, with the reason |
 | `…-k6.json` | k6's own summary |
 | `deploy-…/kustomization.yaml` | What was deployed |
 

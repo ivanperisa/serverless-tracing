@@ -3,9 +3,7 @@
 import argparse
 import json
 import shutil
-import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -43,74 +41,15 @@ def pending_env(mode, delay_seconds):
     return [], []  # otel-sync never holds a finished span.
 
 
-class LogFollower:
-    """Saves the containers' logs until they stop, for SC6's counts and for export errors."""
-
-    def __init__(self, directory):
-        self.directory = directory
-        self.processes = {}
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._loop, daemon=True)
-
-    def _follow_new_containers(self):
-        for pod in common.function_pods():
-            for status in pod.get("status", {}).get("containerStatuses", []):
-                key = (pod["metadata"]["name"], status["name"])
-                started = "running" in status.get("state", {})
-                if status["name"] == "queue-proxy" or not started or key in self.processes:
-                    continue
-                with (self.directory / f"{key[0]}-{key[1]}.log").open("wb") as file:
-                    self.processes[key] = subprocess.Popen(
-                        ["kubectl", "logs", "-f", "-n", common.NAMESPACE, key[0], "-c", key[1]],
-                        stdout=file,
-                        stderr=subprocess.DEVNULL,
-                    )
-
-    def _loop(self):
-        while not self._stop.wait(2):
-            try:
-                self._follow_new_containers()
-            except common.ExperimentError as error:
-                print(f"WARNING: couldn't follow the logs: {error}", flush=True)
-
-    def __enter__(self):
-        self.directory.mkdir(parents=True, exist_ok=True)
-        self._thread.start()
-        return self
-
-    def __exit__(self, *_):
-        self._stop.set()
-        self._thread.join()
-        for process in self.processes.values():
-            process.terminate()
-
-
-def stop_pods(timeout):
-    """Delete every function pod, which sends SIGTERM after the queue-proxy has drained (R1)."""
-    names = {pod["metadata"]["name"] for pod in common.function_pods()}
-    if not names:
-        raise common.ExperimentError("No pod left to stop: it scaled down by itself already")
-    common.run(
-        ["kubectl", "delete", "pods", "-n", common.NAMESPACE, "--wait=false", *sorted(names)]
-    )
-    common.poll(
-        "the deleted pods stop",
-        lambda: not names & {pod["metadata"]["name"] for pod in common.function_pods()},
-        timeout,
-        interval=3,
-    )
-    return len(names)
-
-
-def function_restarts():
-    """Return {pod: restart count of its function container}, for running containers only,
-    because only those can be killed and then restarted."""
+def function_containers():
+    """Return {pod: (restart count, is it running)} of the function containers. Pods that are
+    already stopping are left out, because Kubernetes doesn't restart their containers."""
     return {
-        pod["metadata"]["name"]: status["restartCount"]
+        pod["metadata"]["name"]: (status["restartCount"], "running" in status.get("state", {}))
         for pod in common.function_pods()
         if "deletionTimestamp" not in pod["metadata"]
         for status in pod.get("status", {}).get("containerStatuses", [])
-        if status["name"] == "function" and "running" in status.get("state", {})
+        if status["name"] == "function"
     }
 
 
@@ -128,7 +67,7 @@ def crash_functions(timeout):
     The kill comes from the kind node, because a process can't SIGKILL its own container's
     PID 1. The sidecar and the queue-proxy keep running, and Kubernetes restarts the function.
     """
-    before = function_restarts()
+    before = {pod: count for pod, (count, running) in function_containers().items() if running}
     nodes = [node["metadata"]["name"] for node in common.kubectl_json("get", "nodes")["items"]]
     killed = 0
     for node in nodes:  # In kind, each node is a Docker container with the node's name.
@@ -139,21 +78,24 @@ def crash_functions(timeout):
 
     def restarted():
         # A pod that Knative removed in the meantime counts as done: it can't restart.
-        now = function_restarts()
-        return all(pod not in now or now[pod] > count for pod, count in before.items())
+        # Right after the kill, a container is "terminated" with its old count: not done yet.
+        now = function_containers()
+        return all(
+            pod not in now or (now[pod][0] > count and now[pod][1]) for pod, count in before.items()
+        )
 
     common.poll("Kubernetes restarts the killed functions", restarted, timeout)
     return killed
 
 
-def measure(args, host, case, mode, repetition, directory):
-    name = f"{case}-{mode}-run{repetition}"
-    tag = f"{directory.name}-{name}"
+def measure(args, host, case, mode, name, repetition, directory):
+    tag = common.run_tag(directory, name)
     print(f"\n--- {name}", flush=True)
     common.wait_for_scale_to_zero(args.scale_down_timeout)
     jaeger = common.jaeger_state()
 
-    with LogFollower(directory / f"{name}-logs"):
+    logs_directory = directory / f"{name}-{time.time_ns()}-logs"
+    with common.LogFollower(logs_directory) as logs:
         requests_file = directory / f"{name}-requests.jsonl"
         common.run_k6(
             LOAD_SCRIPT,
@@ -190,19 +132,23 @@ def measure(args, host, case, mode, repetition, directory):
         before_stop = stopped = killed = None
         if case == "scale-to-zero":
             common.wait_for_scale_to_zero(args.scale_down_timeout)
+            logs.before_stop()
         else:
             # Shows whether spans really were pending when the pods were stopped.
             before_stop = completeness(orders, query_jaeger())["received_spans"]
             if case == "crash":
                 killed = crash_functions(args.scale_down_timeout)
-            stopped = stop_pods(args.scale_down_timeout)
+            logs.before_stop()
+            stopped = common.stop_pods(args.scale_down_timeout)
 
     # The pods that held this run's spans are gone, so only Jaeger can still be busy with them.
     print(f"Waiting {args.query_margin}s before querying Jaeger...", flush=True)
     time.sleep(args.query_margin)
     result = completeness(orders, query_jaeger())
 
-    warnings = []
+    counts = common.span_counts(logs_directory, len(orders)) if mode == "uds" else None
+
+    warnings = common.span_count_warnings(counts) if counts else []
     if len(orders) < len(requests):
         warnings.append(f"{len(requests) - len(orders)} of {len(requests)} requests failed")
     if common.jaeger_state() != jaeger:
@@ -227,6 +173,7 @@ def measure(args, host, case, mode, repetition, directory):
             "received_before_stop": before_stop,
             "stopped_pods": stopped,
             "killed_functions": killed,
+            "span_counts": counts,
             **result,
             "images": images,
             "warnings": warnings,
@@ -240,28 +187,36 @@ def measure(args, host, case, mode, repetition, directory):
         print(f"WARNING: {warning}", flush=True)
 
 
+def measure_mode(args, case, mode, name, repetition, directory):
+    function_env, sidecar_env = [], common.sidecar_env(args, mode)
+    if case != "scale-to-zero":
+        function_env, pending = pending_env(mode, args.pending_delay)
+        sidecar_env = list({**dict(sidecar_env), **dict(pending)}.items())
+    overlay = directory / f"deploy-{case}-{mode}"
+    common.deploy(mode, overlay, 0, args.max_scale, function_env, sidecar_env)
+    host = common.order_api_host()
+    common.check_pipeline(args.gateway, host, mode)
+    measure(args, host, case, mode, name, repetition, directory)
+
+
 def experiment(args):
     if "crash" in args.cases and shutil.which("docker") is None:
         raise common.ExperimentError("The crash case needs docker, to reach the kind node")
-    directory = common.new_experiment("e2", vars(args))
+    series = common.Series("e2", args)
     common.restart_jaeger()
     for repetition in range(1, args.runs + 1):
         for case in args.cases:
             for mode in common.mode_order(args.modes, repetition):
-                function_env, sidecar_env = [], []
-                if case != "scale-to-zero":
-                    function_env, sidecar_env = pending_env(mode, args.pending_delay)
-                overlay = directory / f"deploy-{case}-{mode}"
-                common.deploy(mode, overlay, 0, args.max_scale, function_env, sidecar_env)
-                host = common.order_api_host()
-                common.check_pipeline(args.gateway, host, mode)
-                measure(args, host, case, mode, repetition, directory)
-    print(f"\nE2 finished. Next: python3 experiments/analysis/analyze.py {directory}")
+                name = f"{case}-{mode}-run{repetition}"
+                if not series.done(name):
+                    with series.attempt(name):
+                        measure_mode(args, case, mode, name, repetition, series.directory)
+    series.finish()
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    common.add_common_arguments(parser, TRACED_MODES)
+    common.add_common_arguments(parser, TRACED_MODES, runs=3)
     parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
     parser.add_argument("--requests", type=common.positive_int, default=200)
     parser.add_argument("--vus", type=common.positive_int, default=20)

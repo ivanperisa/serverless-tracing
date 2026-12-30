@@ -1,9 +1,12 @@
 """Experiment 1 (plan E1): response latency and in-function execution time of every mode."""
 
 import argparse
+import json
 import re
+import shutil
 import sys
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -86,9 +89,26 @@ def timer_means(before, after):
     return result
 
 
+def measure_send_path(directory):
+    """Time the client's send path in the functions' own image (CL7, K1), before any load runs."""
+    if shutil.which("docker") is None:
+        print("WARNING: no docker, so the UDS send time isn't measured", flush=True)
+        return
+    command = ["docker", "run", "--rm", "--network", "none", "--entrypoint", "python"]
+    command += ["dev.local/order-api:dev", "/app/client/bench/send_path.py", "--json"]
+    result = json.loads(common.output(command, timeout=120))
+    common.write_json(directory / "send-path.json", result)
+    print(f"UDS send time per order: {result['per_order_mean_ms']:.3f} ms on average", flush=True)
+
+
+def run_name(mode, rate, repetition):
+    return f"{mode}-rate{rate}-run{repetition}"
+
+
 def measure(args, host, mode, rate, repetition, directory):
-    name = f"{mode}-rate{rate}-run{repetition}"
-    tag = f"{directory.name}-{name}"
+    """Run the load once and write the result. Return the number of orders, warm-up included."""
+    name = run_name(mode, rate, repetition)
+    tag = common.run_tag(directory, name)
     print(f"\n--- {name}", flush=True)
     env = {"RATE": rate, "TARGET": f"{args.gateway}/orders", "HOST": host}
 
@@ -110,7 +130,9 @@ def measure(args, host, mode, rate, repetition, directory):
             directory / f"{name}-k6.json",
         )
         load = common.load_summary(metrics)
+        sent_at = time.monotonic()
         stored = common.wait_for_orders(tag, load["accepted"], args.drain_timeout)
+        drain_seconds = time.monotonic() - sent_at
     execution = reader.result()
     traces, trace_warning = common.check_traces(args, mode, tag)
 
@@ -139,6 +161,7 @@ def measure(args, host, mode, rate, repetition, directory):
             "run": repetition,
             "load": load,
             "stored_orders": stored,
+            "drain_seconds": drain_seconds,
             "execution": execution,
             "traces": traces,
             "images": common.image_ids(),
@@ -147,23 +170,53 @@ def measure(args, host, mode, rate, repetition, directory):
     )
     for warning in warnings:
         print(f"WARNING: {warning}", flush=True)
+    return warmup_accepted + load["accepted"]
+
+
+def measure_mode(args, series, mode, rates, repetition):
+    """Deploy a mode once and measure every rate on it."""
+    directory = series.directory
+    name = f"{mode}-run{repetition}"
+    common.deploy(
+        mode,
+        directory / f"deploy-{mode}",
+        1,
+        args.max_scale,
+        sidecar_env=common.sidecar_env(args, mode),
+    )
+    host = common.order_api_host()
+    logs_directory = directory / f"{name}-{time.time_ns()}-logs"
+    with common.LogFollower(logs_directory) as logs:
+        common.check_pipeline(args.gateway, host, mode)
+        orders = [1]  # The order from check_pipeline.
+        for rate in rates:
+            orders.append(None)  # Stays None if the run fails.
+            with series.attempt(run_name(mode, rate, repetition)):
+                orders[-1] = measure(args, host, mode, rate, repetition, directory)
+        if mode == "uds":  # The client and the sidecar log their counts when they stop.
+            logs.before_stop()
+            common.stop_pods(args.scale_down_timeout)
+    if mode == "uds":
+        total = None if None in orders else sum(orders)
+        common.save_span_counts(directory, name, logs_directory, total)
 
 
 def experiment(args):
-    directory = common.new_experiment("e1", vars(args))
+    series = common.Series("e1", args)
+    if not (series.directory / "send-path.json").exists():
+        measure_send_path(series.directory)
     for repetition in range(1, args.runs + 1):
         for mode in common.mode_order(args.modes, repetition):
-            common.deploy(mode, directory / f"deploy-{mode}", 1, args.max_scale)
-            host = common.order_api_host()
-            common.check_pipeline(args.gateway, host, mode)
-            for rate in args.rates:
-                measure(args, host, mode, rate, repetition, directory)
-    print(f"\nE1 finished. Next: python3 experiments/analysis/analyze.py {directory}")
+            rates = [r for r in args.rates if not series.done(run_name(mode, r, repetition))]
+            if rates:
+                with series.attempt(f"{mode}-run{repetition}"):
+                    measure_mode(args, series, mode, rates, repetition)
+    series.finish()
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    common.add_common_arguments(parser, common.MODES)
+    common.add_common_arguments(parser, common.MODES, runs=4)
     parser.add_argument(
         "--rates", type=common.int_list, default=[10, 30, 50], help="requests/s, e.g. 10,30,50"
     )
@@ -171,6 +224,9 @@ def parse_args():
     parser.add_argument("--warmup", type=common.duration, default="1m", help="discarded")
     parser.add_argument("--timer-interval", type=common.positive_int, default=15, help="seconds")
     parser.add_argument("--drain-timeout", type=common.positive_int, default=300, help="seconds")
+    parser.add_argument(
+        "--scale-down-timeout", type=common.positive_int, default=600, help="seconds"
+    )
     common.add_trace_check_arguments(parser)
     return parser.parse_args()
 

@@ -128,4 +128,4 @@ Each range runs from the lowest to the highest of the three runs. The response t
 
 - **The synchronous baseline is easy to challenge.** Resolved by adding `otel-batch` as a fourth mode (plan section 6, decision 0002).
 - **Which header holds the trace context after Kafka.** Resolved in CTX3: `order-writer` reads `Ce-Kafkaheadertraceparent` first. The measurements are in [architecture.md](architecture.md#trace-context).
-- **The experiments need tighter definitions.** The plan now defines a complete trace (E2) and cost per 100k invocations (K7, part of E3). The remaining choices are listed in the [experiments README](../experiments/README.md#still-to-decide).
+- **The experiments need tighter definitions.** The plan now defines a complete trace (E2) and cost per 100k invocations (K7, part of E3). The choices for the runs are in the [experiments README](../experiments/README.md#choices).
