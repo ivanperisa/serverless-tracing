@@ -24,6 +24,7 @@ install_cluster() {
   step "Creating kind cluster"
   if kind get clusters | grep -qx sltrace; then
     echo "Cluster already exists"
+    "$root/scripts/check-context.sh"
   else
     kind create cluster --config "$root/deploy/cluster/kind-config.yaml" \
       --image "kindest/node:$KIND_NODE_KUBERNETES_VERSION"

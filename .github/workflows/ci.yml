@@ -14,10 +14,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e 'client[dev]'
-      - run: ruff check client functions scripts deploy/tests
-      - run: ruff format --check client functions scripts deploy/tests
+      - run: ruff check client functions scripts deploy/tests experiments
+      - run: ruff format --check client functions scripts deploy/tests experiments
       - run: pytest
         working-directory: client
+      - run: pytest experiments/tests
 
   sidecar:
     runs-on: ubuntu-latest

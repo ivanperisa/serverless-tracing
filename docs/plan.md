@@ -1,6 +1,6 @@
 # Technical plan
 
-This is our project proposal, *Reducing Latency and Cost in Serverless Tracing* (Group 20, 22 November 2026), written out as the specification for the code. It makes the same commitments as the submitted proposal and slides, and gives each one an ID that code, issues and pull requests can refer to.
+This is our project proposal, *Reducing Latency and Cost in Serverless Tracing* (Group 20, 22 November 2026), written out as the specification for the code. It makes the same commitments as the submitted proposal and slides, and gives each one an ID that code, issues and pull requests can refer to. Changes since then are in [decisions/](decisions/README.md). Two small ones have no record: the Experiments workstream moved from 25 Nov – 17 Dec to 18 Dec – 3 Jan, so the trials of the experiments came after the integration instead of during it, and R8 is rated High/Low instead of Medium/Medium.
 
 - **This file is the specification.** If the code disagrees with it, the code is wrong, unless a record in [decisions/](decisions/README.md) says otherwise.
 - **It changes only when the team agrees.** Record the reason in a decision record, and update this file in the same pull request.

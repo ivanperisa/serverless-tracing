@@ -1,6 +1,6 @@
 # 0005: E2 also kills the function while spans are pending
 
-Status: Accepted by the Experiments workstream. The team was informed on 28 December 2026.
+Status: Accepted by the Experiments workstream. The team was informed on 28 December 2026. Its agreement isn't recorded yet.
 
 ## Context
 

@@ -112,7 +112,7 @@ Each range runs from the lowest to the highest of the three runs. The response t
 **Next:**
 
 - E1 and E3 must start from warm pods, or discard the scale-up period. `min-scale` or a warm-up phase in k6 would do it, with the same setting for every mode (R5).
-- ~~Consider capping the burst with `autoscaling.knative.dev/max-scale`.~~ Done: the runners set `max-scale` 5 for every mode. In E2's trial, without a cap, a burst of 20 requests from zero started 13 pods per function.
+- ~~Consider capping the burst with `autoscaling.knative.dev/max-scale`.~~ Done: the runners set `max-scale` 5 for every mode ([decision 0007](decisions/0007-experiment-settings.md), proposed). In E2's trial, without a cap, a burst of 20 requests from zero started 13 pods per function.
 - **Finding (28 December, E3 trial at 5 and 10 req/s):** observed concurrency was 0.02–0.10 per pod, and no mode needed more than one pod. The replica effect, if any, can only show at E3's higher rates.
 - At integration, measure each mode's request duration on the cluster and check that the target makes the replica effect visible.
 
