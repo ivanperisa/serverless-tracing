@@ -1,6 +1,6 @@
 # 0007: Settings of the final experiments
 
-Status: Proposed. The team has to agree before the final runs.
+Status: Proposed. The final runs used these settings. The team's agreement isn't recorded yet.
 
 ## Context
 
@@ -45,3 +45,12 @@ The target stays at 1.
 - The report has to show E3 per rate, because the answer changes: in the trials, `uds` used more memory than `otel-sync` up to 100 req/s, and less than half as much at 100 to 200 req/s.
 - E3 shows at most 5 replicas per function. If Knative wants more, repeat E3 with a higher cap for every mode. In the trial, it wanted at most 5.
 - E1 takes about 4.8 hours of load instead of 3.6, and E3 4 hours instead of 2.6.
+
+## What the final runs showed
+
+The final runs on 31 December confirm the trials only in part. The [results](../../experiments/final-results/README.md) have the details.
+
+- **`order-api` at 150 req/s:** it got more than 1 pod with `otel-sync` in 2 of 4 runs, and never in another mode. So the effect exists, but `otel-sync` is right at the threshold.
+- **`order-writer` at 150 req/s:** it fell behind in every mode, also with `uds`, unlike in the trial. It needed 53–55 s to catch up with `otel-sync`, and 25–37 s in the other modes.
+- **Memory:** up to 100 req/s, `uds` and `otel-sync` used about the same. In the trial, `uds` had used more.
+- **Limits:** no E3 run reached the cap of 5 pods, and Jaeger used at most 429 MB of its 1 GiB.

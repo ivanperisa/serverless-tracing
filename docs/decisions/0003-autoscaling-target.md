@@ -1,6 +1,6 @@
-# 0003: Provisional per-pod concurrency target
+# 0003: Per-pod concurrency target
 
-Status: Accepted, provisional. Re-check at the integration milestone on 22 December.
+Status: Accepted. The final runs used this target.
 
 ## Context
 
@@ -28,3 +28,5 @@ Set these annotations in `deploy/functions/base/`, so that both functions get th
 On 24 November, 30 req/s from zero in `uds` mode scaled `order-api` to 28 pods in panic mode before it settled back to 1 pod (see R6 in `docs/risks.md`). The target works as intended once the function is warm. Cold starts, though, need a warm-up or `min-scale` in E1 and E3, and possibly a `max-scale` cap. Decide this at integration.
 
 On 30 December, one repetition of E3 at 10–100 req/s kept every mode at 1 pod. At 100 req/s, `order-api` had a concurrency of 0.43 with `otel-sync` and 0.25 with `none`, and Knative adds a pod at about 0.7. So `otel-sync` doesn't add replicas at E3's rates, and [decision 0007](0007-experiment-settings.md) proposes to keep the target and add 150 req/s to E3. In a second trial with the same target, `otel-sync` got more pods from 150 req/s, while `uds` stayed at 1 pod up to 200 req/s (see R6 in `docs/risks.md`).
+
+In the final runs on 31 December, `order-api` stayed at 1 pod in every mode up to 100 req/s. At 150 req/s it got more pods only with `otel-sync`, in 2 of 4 runs.

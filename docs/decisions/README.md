@@ -5,7 +5,7 @@ Add a file here when a decision affects other workstreams or the validity of our
 ```markdown
 # NNNN: Title
 
-Status: Proposed | Accepted | Replaced by NNNN
+Status: Proposed | Accepted | Rejected | Replaced by NNNN
 
 ## Context
 ## Decision

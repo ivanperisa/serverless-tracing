@@ -79,7 +79,7 @@ client/.venv/bin/pytest experiments/tests
 
 ## Results
 
-Every execution creates `experiments/results/<experiment>-<date>-<time>/`, which git ignores. Copy the results used in the report to shared storage.
+Every execution creates `experiments/results/<experiment>-<date>-<time>/`, which git ignores. The results used in the report are in [final-results/](final-results/README.md).
 
 | File | Content |
 |---|---|
