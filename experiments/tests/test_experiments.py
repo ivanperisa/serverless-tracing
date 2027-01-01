@@ -365,7 +365,8 @@ def test_every_figure_is_drawn(tmp_path, monkeypatch):
             for series in points(1e6, container=container)
         ]
         revisions = {"order-api": "api-1", "order-writer": "writer-1"}
-        e3 = {"start": 0, "prometheus": prometheus, "revisions": revisions}
+        steps = [{"rate": 10, "start": 0, "end": 60}, {"rate": 20, "start": 60, "end": 130}]
+        e3 = {"start": 0, "steps": steps, "prometheus": prometheus, "revisions": revisions}
         write(name, {"experiment": "e3", **e3, **common_fields})
 
     monkeypatch.setattr(

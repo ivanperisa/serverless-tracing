@@ -3,6 +3,7 @@
 E1, E2 and E3 ran from 31 December 2026, 13:27, to 1 January 2027, 01:52, on the reference machine (R5), with the settings from [decision 0007](../../docs/decisions/0007-experiment-settings.md). The code was commit `a37d881`, tagged `results-2026-12-31`.
 
 - [summary.md](summary.md) has every KPI with its target, and the `.png` files are the figures.
+- `e3-replicas.png` and `e3-footprint.png` were redrawn on 1 January 2027 from the same raw data, to show `order-writer`'s replicas and the memory per rate (decision 0007). The measurements and `summary.md` are unchanged.
 - `raw-data.tar.xz` holds all result files, k6 summaries and logs. This recreates the summary and the figures:
 
   ```bash
