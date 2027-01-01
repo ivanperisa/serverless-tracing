@@ -38,6 +38,10 @@ With the default settings, the load alone takes about 4.8 hours in E1 and 4 hour
 
 If the Knative gateway isn't at `http://localhost:8080`, for example because you use a port-forward, pass `--gateway`. The runners ask Knative for the host name of `order-api`.
 
+### Run everything unattended
+
+`experiments/run_all.sh check` shows whether the machine and the cluster are ready. `make experiments` then runs E1, E2, E3 and the analysis with the final settings, which takes about 12.5 hours. It keeps the machine awake, repeats failed runs, and records the load every 30 s in `experiments/results/all-…/machine.log`, so that disturbed runs can be found afterwards. It needs the cluster from `make up-full`. Prometheus then also runs during E1 and E2, the same for every mode.
+
 ### When a run fails
 
 A failed run is written to `failures.jsonl`, and the other runs go on. After 3 failures in a row, the experiment stops. Fix the cause, and then run only what is missing:
@@ -75,7 +79,7 @@ client/.venv/bin/pytest experiments/tests
 
 ## Results
 
-Every execution creates `experiments/results/<experiment>-<date>-<time>/`, which git ignores. Copy the results used in the report to shared storage.
+Every execution creates `experiments/results/<experiment>-<date>-<time>/`, which git ignores. The results used in the report are in [final-results/](final-results/README.md).
 
 | File | Content |
 |---|---|
@@ -93,7 +97,7 @@ Commit before a final run, and run `make build` after changing code. Each result
 
 | Choice | Value | Why |
 |---|---|---|
-| Reference machine (R5) | Ioana's laptop, Windows 11 with WSL2, 15 GB for Docker | Runs all three experiments, and the final runs are done by one person |
+| Reference machine (R5) | Jonathan's laptop: Intel Core i7-1165G7 with 8 threads, 16 GB of memory, Ubuntu 24.04, native Docker | Ran every trial on 30 December, so the settings were chosen on it. The final runs are done by one person |
 | Cap on pods (R6) | 5 per function, every mode and experiment | A burst of 20 requests from zero started 13 pods per function. 5 leaves room for E3's extra replicas |
 | E2's pending and crash cases | 300 s export delay and batch size 4096, for `otel-batch` and the sidecar | Both hold every span of a burst until the pod stops |
 | E2's crash case | Added, see [decision 0005](../docs/decisions/0005-e2-crash-case.md) | Without it, `otel-batch` and `uds` tie on K2 |

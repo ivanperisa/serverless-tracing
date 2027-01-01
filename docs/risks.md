@@ -4,13 +4,13 @@ The plan lists each risk with its impact, likelihood and mitigation, in [section
 
 | Risk | Status | Owner |
 |---|---|---|
-| [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Answered, SC5 is implemented. Start-up loss re-tested at integration | Platform, Sidecar, Client |
-| [R2: sidecar overhead](#r2-sidecar-overhead-under-load) | Open | Sidecar, Client |
+| [R1: start and shutdown order](#r1-container-start-and-shutdown-order) | Answered. SC5 is implemented, and no spans were lost at start-up in the final runs | Platform, Sidecar, Client |
+| [R2: sidecar overhead](#r2-sidecar-overhead-under-load) | Measured in the final runs, K1 and K5 are met | Sidecar, Client |
 | [R3: baseline exporters](#r3-baseline-exporters-lose-less-than-expected) | Confirmed on the cluster, mitigated by decision 0005 | Client, Experiments |
-| [R4: Kafka hiding overhead](#r4-kafka-hides-the-tracing-overhead) | Measured, re-check in E1 | Pipeline |
+| [R4: Kafka hiding overhead](#r4-kafka-hides-the-tracing-overhead) | Measured, confirmed in E1 | Pipeline |
 | [R5: measurement noise](#r5-measurement-noise) | Mitigated | Experiments |
-| [R6: autoscaler defaults](#r6-autoscaler-defaults-hide-the-replica-effect) | Mitigated, provisional, see cold-start finding | Platform, Experiments |
-| [R7: late spans](#r7-late-spans-counted-as-lost) | Mitigated, re-check at integration | Experiments |
+| [R6: autoscaler defaults](#r6-autoscaler-defaults-hide-the-replica-effect) | Mitigated. The effect shows only at 150 req/s, and not in every run | Platform, Experiments |
+| [R7: late spans](#r7-late-spans-counted-as-lost) | Mitigated, no spans missing in the final runs | Experiments |
 | [R8: dependent workstreams](#r8-dependent-workstreams) | Tracking | All |
 
 ## R1: container start and shutdown order
@@ -36,7 +36,8 @@ Times are relative to the trigger: the pod deletion, or the end of the last requ
 - The function and the sidecar get SIGTERM **at the same moment**, not one after the other. Anything the function writes after SIGTERM, such as a final flush, is received only if the sidecar keeps reading. So SC5 has to keep reading until the socket has been quiet for a while, not flush once and exit. The datagram socket stays usable as long as the sidecar holds it open.
 - **At start-up, spans are lost** when the function starts before the sidecar listens. In the shutdown test that was 2–3 spans per pod. The start-up test (`make startup-test`) shows that on a cold start, the **first request** reaches the function 59–108 ms before the sidecar is listening, so its spans are lost after every scale-from-zero. **Caveat:** the probe stands in for both containers. The real function imports FastAPI and starts slower, and the Go sidecar starts faster, so the race may not happen with the real containers. Re-test at integration on 22 December.
 - **Partial re-test with the real containers.** On 15 December, in `uds` mode with the real functions and the Go sidecar skeleton, `make smoke` sent its first order after both functions had scaled to zero. In three of three runs, all four spans of that first order reached Jaeger. The client didn't report its drop counter at the time (CL5), so this shows that these three orders lost nothing, not a measured drop count. The re-test at integration still decides decision 0004.
-- **Fixes tried:** native sidecars are rejected by Knative 1.24, and a readiness probe on the sidecar doesn't delay cold-start routing. Making the function wait for the socket before it opens its port does fix it, at no measurable cold-start cost. That is proposed in [decision 0004](decisions/0004-wait-for-sidecar-socket.md), which is on hold until the re-test.
+- **Fixes tried:** native sidecars are rejected by Knative 1.24, and a readiness probe on the sidecar doesn't delay cold-start routing. Making the function wait for the socket before it opens its port does fix it, at no measurable cold-start cost. That is proposed in [decision 0004](decisions/0004-wait-for-sidecar-socket.md), which was on hold until the re-test.
+- **Final runs (31 December): no span was lost at start-up.** 63 `uds` pods started from zero in E2, and the sidecars received all 7,200 spans. Decision 0004 is rejected.
 - **For R3:** in-function exporters also get the 30 s drain before SIGTERM, which is plenty for `BatchSpanProcessor`'s default 5 s delay. After a normal scale-down, `otel-batch` will likely lose nothing, so E2's case with spans still pending matters.
 
 ## R2: sidecar overhead under load
@@ -54,6 +55,8 @@ Times are relative to the trigger: the pod deletion, or the end of the last requ
 - **These runs were outside a container, where the socket's queue can be much longer than in a pod.** In a pod it holds only 10 spans. With a busy CPU, the client then dropped 298 of 4,000 spans in bursts. Since [decision 0006](decisions/0006-client-resend-buffer.md), it drops none in the same test.
 - Memory stays bounded when Jaeger is slow. The buffer fills up, and the client drops and counts the rest (CL5).
 - So a slow Jaeger can cause span loss that has nothing to do with the tracing mode. In E2 and E3, check the client's and the sidecar's counts before blaming a mode, and take this into account when choosing the buffer capacity (SC8).
+
+**Final runs (31 December):** over about 1.4 million spans, the client and the sidecars dropped none. The client had to resend only 3 of them, in E2's bursts. The highest RSS of a sidecar was 8.1 MB, and its share of the memory in K7 was 15.7 %. Sending an order's 4 spans took 0.064 ms on average, measured in the functions' image.
 
 ## R3: baseline exporters lose less than expected
 
@@ -74,6 +77,8 @@ So both of E2's cases may show no loss for `otel-batch`. In that case, `uds` can
 
 **Mitigation:** E2 has a third case, in which the function process is killed with SIGKILL while its spans are pending ([decision 0005](decisions/0005-e2-crash-case.md)).
 
+**Final runs (31 December):** the same result with 200 orders per run. In the first two cases, no mode lost spans. After the kill, `otel-batch` delivered 0 of 2,400 spans, and `uds` and `otel-sync` all of them.
+
 ## R4: Kafka hides the tracing overhead
 
 **Test:** on 15 December 2026, `none` mode on warm pods, with the constant-rate load of `experiments/exp1-latency/load.js`. There were three 60 s runs at 10 req/s and three at 50 req/s. `order-api` ran on one pod throughout, and no request failed. The timers come from Prometheus (PL4, PL6). The machine was an Apple M3 laptop with 16 GB of RAM, running Docker in OrbStack with 11.5 GB. It isn't the reference machine, so the numbers are preliminary.
@@ -93,28 +98,30 @@ Each range runs from the lowest to the highest of the three runs. The response t
 - K4 subtracts `none`'s execution duration, so the publish cancels out there. It only makes relative differences smaller, such as the percentage in K3.
 - Responses were faster at 50 req/s than at 10 req/s in all three runs. We didn't measure why. A likely cause is processes waking up from idle between requests at the lower rate.
 
-**Next:** re-check the shares in E1 on the reference machine. If the team decides that "dominates" refers to the execution time instead, `order-api` would publish without waiting, which needs a decision record.
+**Final runs (31 December, reference machine):** with `none`, the publish took 0.67–0.75 ms. That is 86–87 % of `order-api`'s execution time and 16 % of the response time, as before. The p95 of `none` was at most 5.6 ms. So `order-api` keeps waiting for the acknowledgement. If the team decides that "dominates" refers to the execution time instead, `order-api` would publish without waiting, which needs a decision record.
 
 ## R5: measurement noise
 
 **Done so far:** the E1 and E3 runners deploy every mode with `min-scale: "1"`, discard a warm-up, rotate the order of the modes, and restart Jaeger before each run. The setting isn't in `deploy/functions/base/`, because E2 needs scale-to-zero. The runners add it to every mode in the same way.
 
-**Reference machine:** Ioana's laptop, Windows 11 with WSL2 and 15 GB for Docker. All three experiments ran there in a trial on 28 December. All final runs use it.
+**Reference machine:** Jonathan's laptop, an Intel Core i7-1165G7 with 8 threads and 16 GB of memory, Ubuntu 24.04 with native Docker. All final runs use it. Until 30 December, the plan was to use Ioana's laptop (Windows 11 with WSL2), where a trial of all three experiments ran on 28 December. Results from the two machines can't be mixed.
 
 **Finding (30 December): another program on the laptop can change a result completely.** In an E3 trial, something outside the cluster used the CPU during the `otel-sync` run. The load average reached 28, against less than 4 in the other modes. The run took 5 pods and had a p95 of 52.8 ms. Repeated on the quiet laptop, `otel-sync` needed 1 pod, with a p95 of 10.3 ms. The only warning was about the cap on pods. During the final runs, nothing else may run on the reference machine, and a run that is far off the other repetitions has to be repeated.
 
 **Finding (28 December):** in E1's trial, the mean Kafka publish in `order-api` varied between 1.12 and 1.48 ms from one mode to the next. That is more than the overhead of `uds`, which made K1 come out negative. The analysis also reports K1 without the publish, and the client benchmark (CL7) gives the send time directly.
 
+**Final runs (31 December):** the mean Kafka publish differed by at most 0.06 ms between the modes at the same rate. K1 was positive in every repetition, and nearly the same with and without the publish. The repetitions differ most at 10 req/s, where K1 ranges from 0.31 to 0.70 ms. The laptop stayed quiet during all runs.
+
 ## R6: autoscaler defaults hide the replica effect
 
-**Done so far:** a provisional per-pod target of 1 is set in `deploy/functions/base/` for every mode ([decision 0003](decisions/0003-autoscaling-target.md)), and E3 uses an open arrival-rate load.
+**Done so far:** a per-pod target of 1 is set in `deploy/functions/base/` for every mode ([decision 0003](decisions/0003-autoscaling-target.md)), and E3 uses an open arrival-rate load.
 
 **Finding (24 November, `uds` mode, 30 req/s from zero):** the cold start made requests pile up, which put Knative into panic mode, and `order-api` jumped to 28 pods. p99 latency was 27.6 s and the maximum 28.3 s, while the median was 4.3 ms. Once the stable window passed, it went back to 1 pod, with an observed concurrency of about 0.12 per pod. With a target of 1, every run that starts from zero begins with a burst of pods that has nothing to do with tracing.
 
 **Next:**
 
 - E1 and E3 must start from warm pods, or discard the scale-up period. `min-scale` or a warm-up phase in k6 would do it, with the same setting for every mode (R5).
-- ~~Consider capping the burst with `autoscaling.knative.dev/max-scale`.~~ Done: the runners set `max-scale` 5 for every mode ([decision 0007](decisions/0007-experiment-settings.md), proposed). In E2's trial, without a cap, a burst of 20 requests from zero started 13 pods per function.
+- ~~Consider capping the burst with `autoscaling.knative.dev/max-scale`.~~ Done: the runners set `max-scale` 5 for every mode ([decision 0007](decisions/0007-experiment-settings.md)). In E2's trial, without a cap, a burst of 20 requests from zero started 13 pods per function.
 - **Finding (28 December, E3 trial at 5 and 10 req/s):** observed concurrency was 0.02–0.10 per pod, and no mode needed more than one pod. The replica effect, if any, can only show at E3's higher rates.
 - **Finding (30 December, one E3 repetition at 10–100 req/s on Jonathan's laptop, 8 CPU threads, Linux):** no mode needed a second pod, not even `otel-sync` at 100 req/s. The telemetry effect shows only in the concurrency:
 
@@ -136,11 +143,21 @@ Each range runs from the lowest to the highest of the three runs. The response t
   | 200 | `uds` | 0.39 | 1 | 1 | about 120, falls behind |
 
   `uds` lost none of 193,996 spans. `order-api` briefly had 5 pods with `otel-sync`. Knative never wanted more than 5, so the cap didn't hide any. At 200 req/s, `order-writer` can't keep up in either mode, because Kafka delivers one message at a time, so that rate measures the Kafka consumer as well.
-- **Proposed:** E3 also runs at 150 req/s, the target stays at 1, and Jaeger's memory limit rises to 1 GiB for every mode ([decision 0007](decisions/0007-experiment-settings.md)). The rehearsal on the reference machine has to confirm the effect.
+- **Decided:** E3 also runs at 150 req/s, the target stays at 1, and Jaeger's memory limit rises to 1 GiB for every mode ([decision 0007](decisions/0007-experiment-settings.md)). The final runs used these settings.
+- **Final runs (31 December, 4 per mode):** up to 100 req/s, every function stayed at 1 pod in every mode. At 150 req/s:
+
+  | Mode | Runs with more than 1 `order-api` pod | Runs with more than 1 `order-writer` pod | `order-writer` catches up after |
+  |---|---|---|---|
+  | `none` | 0 of 4 | 4 of 4 | 25–32 s |
+  | `otel-sync` | 2 of 4, with 2 and 3 pods | 4 of 4 | 53–55 s |
+  | `otel-batch` | 0 of 4 | 2 of 4 | 34–37 s |
+  | `uds` | 0 of 4 | 1 of 4 | 30–32 s |
+
+  So `otel-sync` can cost extra `order-api` pods, but not in every run. `order-writer` is close to the threshold in every mode, even without tracing, so its pods don't show an effect of tracing.
 
 ## R7: late spans counted as lost
 
-**Done so far:** E2 queries Jaeger 30 s after every accepted order is in PostgreSQL and the pods that held its spans are gone. Each expected span counts once, even if Kafka delivers an order twice.
+**Done so far:** E2 queries Jaeger 30 s after every accepted order is in PostgreSQL and the pods that held its spans are gone. Each expected span counts once, even if Kafka delivers an order twice. In the final runs, no span was missing in `uds` or `otel-sync`, and none in `otel-batch` except in the crash case, where they are really lost.
 
 ## R8: dependent workstreams
 

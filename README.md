@@ -124,7 +124,7 @@ Each workstream has an issue with a map of its part of the system, a first task,
 | Platform | PF | `deploy/`, `scripts/`, `Makefile` | Jonathan Maier | 25 Nov – 17 Dec | [#4](https://github.com/ivanperisa/serverless-tracing/issues/4) |
 | Experiments | E, K | `experiments/` | Ioana Salaru | 18 Dec – 3 Jan | [#5](https://github.com/ivanperisa/serverless-tracing/issues/5) |
 
-The integration milestone is 22 December. Final runs are 4–10 January, and the analysis and report 11–19 January.
+The integration milestone is 22 December. The [final runs](experiments/final-results/README.md) were done on 31 December. The analysis and report are planned for 11–19 January.
 
 Before you start, read the [risks](docs/risks.md), because some of them affect the validity of our results.
 

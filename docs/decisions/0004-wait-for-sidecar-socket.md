@@ -1,6 +1,6 @@
 # 0004: The function waits for the sidecar's socket before serving
 
-Status: Proposed, on hold. The start-up test used a Python stand-in for both the function and the sidecar. With the real containers, the race hasn't cost any spans so far (see [Re-test](#re-test-with-the-real-containers)). Recommendation: reject this if the full rehearsal on the reference machine also loses no spans at start-up, and otherwise implement it.
+Status: Rejected. No span was lost at start-up in the final runs of E2 (see [Re-test](#re-test-with-the-real-containers)), so the wait isn't needed. The sections below the re-test describe the proposal.
 
 ## Context
 
@@ -27,7 +27,17 @@ On 30 December, one repetition of E2 ran on Jonathan's laptop with the real func
 | pending | 7 | 80 of 80 | 0 |
 | crash | 7 | 80 of 80 | Unknown, because the functions were killed |
 
-So no span was lost at start-up. This is one machine and one run per case, and it doesn't show how close the race was. The rehearsal on the reference machine repeats it: `unavailable` has to be 0 in E2's first two cases, and the sidecars have to receive every span in the crash case.
+So no span was lost at start-up. This is one machine and one run per case, and it doesn't show how close the race was. The recommendation was to reject the wait if the final runs also lost nothing: `unavailable` had to be 0 in E2's first two cases, and the sidecars had to receive every span in the crash case.
+
+The final runs on 31 December met both conditions, with 3 runs per case and bursts of 200 orders:
+
+| Case | `uds` pods started from zero | Spans the sidecars received | Client's `unavailable` count |
+|---|---|---|---|
+| scale-to-zero | 21 | 2,400 of 2,400 | 0 |
+| pending | 21 | 2,400 of 2,400 | 0 |
+| crash | 21 | 2,400 of 2,400 | Unknown, because the functions were killed |
+
+This still holds only for our machine and containers. On another machine, or with a function that starts faster, the first spans could be lost. The client would count them as `unavailable`.
 
 ## Decision
 

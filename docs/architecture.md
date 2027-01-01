@@ -28,11 +28,11 @@ The shutdown test on Knative 1.24 (`make shutdown-test`) showed this order:
 1. Knative puts a `preStop` hook on the function and the sidecar that waits for the queue-proxy to drain in-flight requests. This takes about 30 s, and the grace period is 300 s.
 2. Then the function and the sidecar get SIGTERM at the same moment. So the sidecar has to keep reading until the socket has been quiet (SC5), because the function may still write after SIGTERM.
 
-At start-up, nothing orders the two containers either. On a cold start, the first request can reach the function before the sidecar is listening, and its spans are dropped and counted (CL4, CL5). This was measured with a Python probe in place of the sidecar. [Decision 0004](decisions/0004-wait-for-sidecar-socket.md) proposes a fix, but it waits for a re-test with the Go sidecar.
+At start-up, nothing orders the two containers either. On a cold start, the first request can reach the function before the sidecar is listening, and its spans are dropped and counted (CL4, CL5). This was measured with a Python probe in place of the sidecar. With the real containers, it didn't cost any span in the final runs, so the proposed fix was rejected ([decision 0004](decisions/0004-wait-for-sidecar-socket.md)).
 
 ## Sidecar settings
 
-Environment variables on the sidecar container (SC8, PF4). The defaults are in `sidecar/cmd/sidecar/main.go`. They are provisional until preliminary tests choose the final values.
+Environment variables on the sidecar container (SC8, PF4). The defaults are in `sidecar/cmd/sidecar/main.go`. The final runs used them ([decision 0007](decisions/0007-experiment-settings.md)).
 
 | Variable | Default | Meaning |
 |---|---|---|

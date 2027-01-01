@@ -325,7 +325,7 @@ def jaeger_peak(run):
 
 
 def report_e3_steps(runs):
-    """Rows of K6's table: the mean over each constant-rate step, per rate and mode."""
+    """Rows of the table per rate: K6 and the memory, as means over each constant-rate step."""
     by_mode = group(runs, "mode")
     rows = []
     for (mode,), cell in by_mode.items():
@@ -345,6 +345,17 @@ def report_e3_steps(runs):
                         if step["rate"] == rate
                     ]
                     row.append(spread(values))
+            memory = [
+                average(
+                    containers(run, "memory_bytes", "function", "sidecar"),
+                    step["start"] + SETTLE_SECONDS,
+                    step["end"],
+                )
+                for run in cell
+                for step in run["steps"]
+                if step["rate"] == rate
+            ]
+            row.append(spread([None if value is None else value / MB for value in memory], 0))
             rows.append(row)
     rows.sort(key=lambda row: (row[0], MODES.index(row[1])))
     return rows
@@ -378,8 +389,9 @@ def report_e3(runs):
 
     rows = report_e3_steps(runs)
     lines.append(
-        f"K6, mean over each constant-rate step without its first {SETTLE_SECONDS} s, "
-        "because Knative averages concurrency over that time.\n"
+        "K6 and the memory of the functions and sidecars, mean over each constant-rate step "
+        f"without its first {SETTLE_SECONDS} s, because Knative averages concurrency over that "
+        "time.\n"
     )
     lines.append(
         table(
@@ -388,7 +400,8 @@ def report_e3(runs):
                 f"{function} {name}"
                 for function in FUNCTIONS
                 for name in ("concurrency", "desired replicas", "replicas")
-            ],
+            ]
+            + ["Memory MB, functions and sidecars"],
             rows,
         )
     )
