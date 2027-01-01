@@ -317,6 +317,11 @@ def test_e3_steps_are_matched_by_rate():
             "values": [[t, str(value if t % 120 >= 60 else 100)] for t in range(0, 240)],
         }
         prometheus = {query: [series] for query in ("concurrency", "desired_replicas", "replicas")}
+        megabytes = [[t, str(float(v) * 1e6)] for t, v in series["values"]]
+        prometheus["memory_bytes"] = [
+            {"metric": {"container": container}, "values": megabytes}
+            for container in ("function", "sidecar", "queue-proxy")
+        ]
         return {
             "steps": steps,
             "revisions": {"order-api": "r", "order-writer": "r"},
@@ -328,6 +333,9 @@ def test_e3_steps_are_matched_by_rate():
     rows = [line for line in analyze.report_e3_steps([run([10, 20], 1), run([20], 3)])]
     assert rows[0][:3] == [10, "none", "1.00"]
     assert rows[1][2].startswith("2.00")
+    # The memory counts the function and the sidecar, but not the queue-proxy (K7).
+    assert rows[0][-1] == "2"
+    assert rows[1][-1] == "4 (2–6)"
 
 
 def test_every_figure_is_drawn(tmp_path, monkeypatch):
