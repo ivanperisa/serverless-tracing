@@ -1,6 +1,6 @@
 # 0006: The client keeps spans briefly when the socket is full
 
-Status: Proposed. Changes CL4 in the plan, so the team has to agree.
+Status: Accepted by the team. Changes CL4 in the plan.
 
 ## Context
 

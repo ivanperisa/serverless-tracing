@@ -220,7 +220,7 @@ Why each one was chosen:
 | PF7 | Pinned cluster and runtime versions (section 7) are kept in one configuration file. The remaining tool versions are locked before the final runs. |
 | PF8 | Every final experiment run records the commit, machine, memory limit and date. |
 | PF9 | Prometheus and Grafana track CPU and memory per container, Knative request concurrency and replica counts over the whole run. The client's and sidecar's span counts (CL5, SC6) are also recorded, through metrics or shutdown logs. |
-| PF10 | Knative is configured with a lower per-pod concurrency target, so that scaling is observable at laptop request rates (R6). Knative and autoscaling settings are identical for every mode (R5). The provisional target is 1, with a target burst capacity of 0, and is re-checked at integration ([decision 0003](decisions/0003-autoscaling-target.md)). |
+| PF10 | Knative is configured with a lower per-pod concurrency target, so that scaling is observable at laptop request rates (R6). Knative and autoscaling settings are identical for every mode (R5). The target is 1, with a target burst capacity of 0 ([decision 0003](decisions/0003-autoscaling-target.md)). |
 
 ## 9. KPIs (K)
 
@@ -236,7 +236,7 @@ Why each one was chosen:
 
 Notes:
 
-- **K3 against `otel-batch`:** the target is comparable response latency, while avoiding in-function background export and achieving higher trace completeness on forced scale-down (E2).
+- **K3 against `otel-batch`:** the target is comparable response latency, meaning a p95 at most 10 % higher ([decision 0007](decisions/0007-experiment-settings.md)), while avoiding in-function background export and achieving higher trace completeness on forced scale-down (E2).
 - **K6:** in a self-hosted cluster there is a net saving when the avoided replicas outweigh the sidecar's fixed per-pod CPU and memory.
 - **K7:** integrate the total active memory of all running pods (function plus sidecar) over the measurement window, in GB·s, divide by the number of completed requests, and multiply by 100,000. `none` is the untraced lower bound, and `uds` is compared with `otel-sync` and `otel-batch`. Actual billed cost is outside the scope of the local evaluation.
 
@@ -264,7 +264,7 @@ All experiments run on a local kind cluster with the demo pipeline. Results come
 ### E3: resource consumption and autoscaling (RQ3)
 
 - **Modes:** `none`, `otel-sync`, `otel-batch`, `uds`.
-- **Workload:** a sustained, stepped, open arrival-rate load in k6 [24], so that slower requests raise concurrency. It uses a reduced per-pod concurrency target (PF10). Workload and autoscaling settings are identical across modes.
+- **Workload:** a sustained, stepped, open arrival-rate load in k6 [24], so that slower requests raise concurrency. The steps are 10, 25, 50, 75, 100 and 150 req/s ([decision 0007](decisions/0007-experiment-settings.md)). It uses a reduced per-pod concurrency target (PF10). Workload and autoscaling settings are identical across modes.
 - **Metrics:** in Prometheus and Grafana, the sidecar's RSS and CPU, the function containers' resource use, observed request concurrency, Knative's desired replica count, and the actual number of replicas over time.
 - **Evaluation:** whether synchronous tracing increases execution time and, under overlapping load, concurrency and replica count. Whether the latency gains of `uds` justify the sidecar's resource cost. Report the sidecar's share of pod memory separately (R2). K7 is calculated from the same measurements.
 - **KPIs:** K5, K6, K7.
@@ -294,7 +294,7 @@ The four component workstreams start in parallel. The experiments workstream sta
 | WS-platform | Platform | Automate the cluster setup, set up Prometheus and Grafana for span counts, RSS, CPU, concurrency and replicas, choose the autoscaler settings, and test the shutdown order with the Sidecar workstream. | Jonathan Maier | 25 Nov – 17 Dec |
 | WS-experiments | Experiments | Define the expected spans per order and cold-start handling, and write the k6 and analysis scripts. | Ioana Salaru | 18 Dec – 3 Jan |
 | WS-integration | Integration | Deploy each mode and check the full order path. | All | 18 – 22 Dec |
-| WS-final-runs | Final runs | Run E1–E3 on the reference machine and record each run's setup (PF8). | Ioana Salaru | 4 – 10 Jan |
+| WS-final-runs | Final runs | Run E1–E3 on the reference machine and record each run's setup (PF8). | Jonathan Maier (decision 0007) | 31 Dec |
 | WS-report | Analysis and report | Evaluate the KPIs, answer RQ1–RQ3, prepare figures, and write and present the report. | All | 11 – 19 Jan |
 
 Milestones: integration on **22 December**, optional prototype on **25 December**.

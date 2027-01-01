@@ -114,14 +114,14 @@ Each range runs from the lowest to the highest of the three runs. The response t
 
 ## R6: autoscaler defaults hide the replica effect
 
-**Done so far:** a provisional per-pod target of 1 is set in `deploy/functions/base/` for every mode ([decision 0003](decisions/0003-autoscaling-target.md)), and E3 uses an open arrival-rate load.
+**Done so far:** a per-pod target of 1 is set in `deploy/functions/base/` for every mode ([decision 0003](decisions/0003-autoscaling-target.md)), and E3 uses an open arrival-rate load.
 
 **Finding (24 November, `uds` mode, 30 req/s from zero):** the cold start made requests pile up, which put Knative into panic mode, and `order-api` jumped to 28 pods. p99 latency was 27.6 s and the maximum 28.3 s, while the median was 4.3 ms. Once the stable window passed, it went back to 1 pod, with an observed concurrency of about 0.12 per pod. With a target of 1, every run that starts from zero begins with a burst of pods that has nothing to do with tracing.
 
 **Next:**
 
 - E1 and E3 must start from warm pods, or discard the scale-up period. `min-scale` or a warm-up phase in k6 would do it, with the same setting for every mode (R5).
-- ~~Consider capping the burst with `autoscaling.knative.dev/max-scale`.~~ Done: the runners set `max-scale` 5 for every mode ([decision 0007](decisions/0007-experiment-settings.md), proposed). In E2's trial, without a cap, a burst of 20 requests from zero started 13 pods per function.
+- ~~Consider capping the burst with `autoscaling.knative.dev/max-scale`.~~ Done: the runners set `max-scale` 5 for every mode ([decision 0007](decisions/0007-experiment-settings.md)). In E2's trial, without a cap, a burst of 20 requests from zero started 13 pods per function.
 - **Finding (28 December, E3 trial at 5 and 10 req/s):** observed concurrency was 0.02–0.10 per pod, and no mode needed more than one pod. The replica effect, if any, can only show at E3's higher rates.
 - **Finding (30 December, one E3 repetition at 10–100 req/s on Jonathan's laptop, 8 CPU threads, Linux):** no mode needed a second pod, not even `otel-sync` at 100 req/s. The telemetry effect shows only in the concurrency:
 
@@ -143,7 +143,7 @@ Each range runs from the lowest to the highest of the three runs. The response t
   | 200 | `uds` | 0.39 | 1 | 1 | about 120, falls behind |
 
   `uds` lost none of 193,996 spans. `order-api` briefly had 5 pods with `otel-sync`. Knative never wanted more than 5, so the cap didn't hide any. At 200 req/s, `order-writer` can't keep up in either mode, because Kafka delivers one message at a time, so that rate measures the Kafka consumer as well.
-- **Proposed:** E3 also runs at 150 req/s, the target stays at 1, and Jaeger's memory limit rises to 1 GiB for every mode ([decision 0007](decisions/0007-experiment-settings.md)). The final runs used these settings.
+- **Decided:** E3 also runs at 150 req/s, the target stays at 1, and Jaeger's memory limit rises to 1 GiB for every mode ([decision 0007](decisions/0007-experiment-settings.md)). The final runs used these settings.
 - **Final runs (31 December, 4 per mode):** up to 100 req/s, every function stayed at 1 pod in every mode. At 150 req/s:
 
   | Mode | Runs with more than 1 `order-api` pod | Runs with more than 1 `order-writer` pod | `order-writer` catches up after |

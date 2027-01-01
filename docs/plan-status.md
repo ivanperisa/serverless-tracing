@@ -18,7 +18,7 @@ Last updated: 1 January 2027.
 | CL1 | Done | `client/src/sltrace/tracer.py` | Invalid or all-zero IDs start a new trace |
 | CL2 | Done | `client/src/sltrace/tracer.py` | A span opened inside another nests under it in every mode. An explicit `traceparent` wins. The functions add their child spans in PL1, PL3 and PL4. |
 | CL3 | Done | `client/src/sltrace/tracer.py` | Tested against `contract/examples/` |
-| CL4 | Done | `client/src/sltrace/tracer.py` | A full socket no longer drops spans at once ([decision 0006](decisions/0006-client-resend-buffer.md), proposed). |
+| CL4 | Done | `client/src/sltrace/tracer.py` | A full socket no longer drops spans at once ([decision 0006](decisions/0006-client-resend-buffer.md)). |
 | CL5 | Done | `client/src/sltrace/tracer.py` | In `uds` mode, the function logs `msg="client span counts" service=... dropped=N unavailable=N full=N resent=N` when it exits, also when nothing was dropped. The runners save these logs, and the analysis reports the counts. A function killed with SIGKILL (E2's crash case) can't log its count. |
 | CL6 | Done | `client/src/sltrace/tracer.py`, `client/src/sltrace/_otel.py` | All four modes are implemented. The OTel modes use SDK defaults, an always-on sampler and OTLP/HTTP. `make smoke` passes in both OTel modes. |
 | CL7 | Done | `client/bench/send_path.py` | E1 runs it in the functions' image. By hand: `client/.venv/bin/python client/bench/send_path.py`. Prints p50, p99 and mean per span and for JSON encoding alone, and the per-request estimate against K1. Results are in R2 in `docs/risks.md`. |
@@ -34,7 +34,7 @@ Last updated: 1 January 2027.
 | SC5 | Done | `sidecar/cmd/sidecar/main.go` | Unit tests cover spans written after SIGTERM, also while the buffer is full. In the final runs of E2, the sidecars delivered every span in all three cases. R1's test with a request in flight used a stand-in for the sidecar. |
 | SC6 | Done | `sidecar/cmd/sidecar/main.go` | At shutdown, the sidecar logs `msg="sidecar span counts" received=N exported=N dropped=N`. The runners save these logs, and the analysis compares the counts with the expected spans. |
 | SC7 | Done | `sidecar/Dockerfile`, `deploy/functions/overlays/uds/` | Static binary on distroless, bounded buffer, 64 MiB limit. Peak RSS in the final runs was 8.1 MB (K5). |
-| SC8 | Done | `sidecar/cmd/sidecar/main.go` | The variables and defaults are in [architecture.md](architecture.md#sidecar-settings). The trials on 30 December were the preliminary tests (plan section 3). The final runs used the defaults (decision 0007, proposed). `--sidecar-env` sets them for a test series. |
+| SC8 | Done | `sidecar/cmd/sidecar/main.go` | The variables and defaults are in [architecture.md](architecture.md#sidecar-settings). The trials on 30 December were the preliminary tests (plan section 3). The final runs used the defaults (decision 0007). `--sidecar-env` sets them for a test series. |
 
 ## Trace context (CTX)
 
@@ -78,7 +78,7 @@ Last updated: 1 January 2027.
 | PF7 | Skeleton | `deploy/versions.env`, `scripts/check-versions.sh`, `scripts/check-tools.sh` | Section 7 versions, the kind node's Kubernetes version and the host tools (kind, kubectl, helm, k6, kubeconform) are pinned in one file. `install-tools-linux.sh` installs the pinned Python, and `make test` uses it. The OpenTelemetry Python SDK is pinned. The final runs used these versions, so they shouldn't change before the report is done (issue #13). |
 | PF8 | Done | `experiments/common.py` | Every experiment writes a `metadata.json` with the commit, machine, Docker memory and date. The final runs have one each. |
 | PF9 | Skeleton | `deploy/platform/monitoring/`, `deploy/cluster/up.sh` | Knative autoscaler metrics, container CPU and memory, and the Grafana dashboard "Serverless tracing" are set up. The Knative metric names match the Knative 1.24 source. The functions' internal timers (PL4, PL6) are scraped, but not on the dashboard yet. The client's and the sidecar's span counts come from their shutdown logs, in every experiment (CL5, SC6). |
-| PF10 | Done | `deploy/functions/base/` | Target 1 and burst capacity 0 for every mode (decision 0003). The final runs used them, with the `min-scale` and `max-scale` from decision 0007 (proposed). Results are in R6. |
+| PF10 | Done | `deploy/functions/base/` | Target 1 and burst capacity 0 for every mode (decision 0003). The final runs used them, with the `min-scale` and `max-scale` from decision 0007. Results are in R6. |
 
 ## KPIs (K) and experiments (E), WS-experiments
 

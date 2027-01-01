@@ -1,6 +1,6 @@
 # 0007: Settings of the final experiments
 
-Status: Proposed. The final runs used these settings. The team's agreement isn't recorded yet.
+Status: Accepted by the team. The final runs used these settings.
 
 ## Context
 
