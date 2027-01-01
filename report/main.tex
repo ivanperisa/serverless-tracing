@@ -1,0 +1,291 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{parskip}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+\usepackage{microtype}
+\usepackage[section]{placeins}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{4pt}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{Final Report: Reducing Latency and Cost in Serverless Tracing}
+\author{Group 20: Danil Gorlatov, Jonathan Maier, Ivan Perisa, Juraj Povinec, Ioana Salaru}
+\date{January 2027}
+
+\begin{document}
+\maketitle
+\vspace{-1.5em}
+
+\section{Introduction}
+
+Standard distributed tracing creates, serializes and exports spans inside the function, which can add up to 175\,\% latency to short functions~\cite{nou2025}. On Knative, two further problems follow: slower requests raise the concurrency that the Knative Pod Autoscaler (KPA) sees and can add replicas because of telemetry alone~\cite{kpa}, and spans that a function still buffers are lost when Knative stops an idle pod during scale-to-zero~\cite{scale-to-zero}.
+
+We built an out-of-band tracing system for self-hosted Knative. The function writes each finished span as one datagram to a pod-local Unix domain socket (UDS) and responds at once. A small Go sidecar in the same pod batches the spans, exports them to Jaeger over OTLP, and on shutdown keeps reading the socket until it is quiet before it flushes and exits. We compare it with no tracing and with the two standard OpenTelemetry setups, using three experiments on a local Kubernetes cluster:
+
+\begin{itemize}
+  \item \textbf{RQ1 (Latency):} How much execution and response latency does the UDS sidecar save, compared with synchronous and background OpenTelemetry export?
+  \item \textbf{RQ2 (Trace completeness):} Does handling SIGTERM in the sidecar reduce trace loss when Knative stops pods, compared with in-function export?
+  \item \textbf{RQ3 (Resources):} Do the latency gains outweigh the extra CPU and memory of a sidecar in every pod?
+\end{itemize}
+
+All KPIs of the proposal are met or reported (Table~\ref{tab:kpis}). The sidecar removes about 95\,\% of the in-function cost of synchronous export and loses no spans when the function is killed, at a cost of about 8\,MB of memory per pod. Section~\ref{sec:prototype} describes the prototype, Section~\ref{sec:deployment} how to deploy it, Sections~\ref{sec:method} and~\ref{sec:results} the experiments and their results, and Section~\ref{sec:deviations} where we departed from the plan.
+
+\section{Prototype}
+\label{sec:prototype}
+
+\subsection{Architecture}
+
+Each function runs in a Knative pod with three containers (Figure~\ref{fig:pod}): Knative's queue-proxy, the function with our tracing client, and the sidecar. The function and the sidecar share an in-memory \code{emptyDir} volume that holds the socket \code{spans.sock}. The request path contains no network I/O for tracing: the client sends each span without blocking and returns.
+
+\begin{figure}[!htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=1.05cm, inner sep=3pt},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  lbl/.style={font=\scriptsize, align=center}]
+  \node[box, minimum width=1.9cm] (qp) {queue-proxy\\(Knative)};
+  \node[box, minimum width=2.6cm, right=0.5cm of qp] (fn) {function container\\\scriptsize FastAPI + tracing client};
+  \node[box, minimum width=2.3cm, right=0.9cm of fn, dashed] (sock) {\code{spans.sock}\\\scriptsize emptyDir, in memory};
+  \node[box, minimum width=2.6cm, right=0.5cm of sock] (sc) {sidecar (Go)\\\scriptsize buffer, batch, retry, flush};
+  \node[box, minimum width=1.3cm, right=1.4cm of sc] (jg) {Jaeger};
+  \node[draw, dashed, rounded corners=4pt, inner sep=6pt, fit=(qp)(fn)(sock)(sc), label={[lbl]above:one Knative pod}] {};
+  \node[lbl, left=0.35cm of qp] (req) {request};
+  \draw[arr] (req) -- (qp);
+  \draw[arr] (qp) -- (fn);
+  \draw[arr] (fn) -- node[lbl, above] {span} (sock);
+  \draw[arr] (sock) -- (sc);
+  \draw[arr] (sc) -- node[lbl, below, pos=0.6] {OTLP} (jg);
+\end{tikzpicture}}
+\caption{Inside one function pod. The function writes each span as one JSON datagram to a socket on a shared in-memory volume and responds; the sidecar exports the spans to Jaeger in batches and flushes the rest on shutdown.}
+\label{fig:pod}
+\end{figure}
+
+The demo application is an order pipeline with a queue in the middle, a common place for traces to break (Figure~\ref{fig:pipeline}). \code{order-api} accepts \code{POST /orders}, publishes the order to the Kafka topic \code{orders} with the trace context in a message header~\cite{kip82}, waits for Kafka's acknowledgement and returns \code{202}. A KafkaSource~\cite{kafkasource} delivers each message to \code{order-writer} as a CloudEvent over HTTP, so \code{order-writer} stays a plain HTTP function that Knative can start from zero. It continues the same trace from the \code{Ce-Kafkaheadertraceparent} header and stores the order in PostgreSQL. Every order produces one trace with exactly four spans: \code{order-api.create\_order}, \code{order-api.kafka\_publish}, \code{order-writer.store\_order} and \code{order-writer.db\_insert}.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/pipeline.png}
+\caption{The demo pipeline on one kind cluster and the path of one request. Numbers show the order of the steps; Prometheus scrapes all pods.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Components}
+
+\textbf{Tracing client (Python, \code{client/}).} The functions import one library, and one environment variable, \code{SLTRACE\_MODE}, selects the mode, so the function code is identical in every mode:
+\code{none} does no tracing work at all (no clock reads, IDs or JSON);
+\code{otel-sync} uses the OpenTelemetry SDK with a \code{SimpleSpanProcessor}, which exports each span before the request continues~\cite{otel-python};
+\code{otel-batch} uses a \code{BatchSpanProcessor}, which exports from a background thread inside the function;
+\code{uds} is our design. The client reads or starts the W3C \code{traceparent} context~\cite{w3c}, nests child spans, and in \code{uds} mode encodes each finished span as JSON and sends it with one non-blocking \code{sendto}. If the socket's queue is full, the span waits in a buffer of at most 1,000 spans that a background thread empties (Section~\ref{sec:deviations}); if there is no sidecar, the span is dropped and counted. On exit the client logs how many spans it dropped and resent.
+
+\textbf{Sidecar (Go, \code{sidecar/}).} A static binary on a distroless image, with a 64\,MiB memory limit. A reader goroutine receives datagrams into a bounded channel of 1,000 spans; an exporter goroutine sends a batch to Jaeger when it reaches 100 spans or every second, using the OpenTelemetry Go OTLP/HTTP client~\cite{otel-go}, and retries a failed export three times. Because reading and exporting are separate, a slow Jaeger never stops the reader. On SIGTERM the sidecar keeps reading until the socket has been quiet for 250\,ms, flushes, and logs how many spans it received, exported and dropped. All these values are environment variables.
+
+\textbf{Span contract.} One JSON object per datagram, with the trace and span IDs, parent, name, service, start and end time, status and attributes. It is versioned, and both implementations are tested against the same example files.
+
+\textbf{Functions (\code{functions/}).} Python 3.13 and FastAPI. Because the demo pipeline is the only workload, each request does the realistic work of an order service, so that the measured overhead is representative: \code{order-api} validates the order (a non-empty item and a quantity within PostgreSQL's integer range), assigns an ID, serializes it and publishes it durably to Kafka, answering only after the broker confirms delivery; \code{order-writer} validates the event again and stores it in PostgreSQL. The work is real validation, serialization and I/O rather than synthetic computation, and the pipeline keeps to two functions, in proportion to the project. We deliberately added no heavier processing. Tracing costs a fixed amount per span, independent of how long the business logic runs, so extra computation would not change the overhead itself; it would only dilute it and add variation of its own, which could hide differences of a fraction of a millisecond, such as the one between \code{otel-batch} and \code{uds}. Short functions are also the case the project targets, because there tracing matters most. The absolute overheads therefore carry over to heavier functions, while the relative ones shrink: the 4\,ms of \code{otel-sync} nearly double a 5\,ms request, but would add about 8\,\% to a 50\,ms one. Both functions record their own execution time, and \code{order-api} the Kafka publish, as Prometheus histograms on \code{/metrics}. They log nothing per request, so logging doesn't distort latency.
+
+\textbf{Platform (\code{deploy/}).} A kind cluster~\cite{kind} with Knative Serving and Eventing 1.24 (Kourier ingress), single-node Kafka via Strimzi, PostgreSQL, Jaeger 2.22 with in-memory storage, and Prometheus and Grafana. Both functions share one Kustomize base manifest, which is the untraced baseline; each mode is a small overlay on it, and the \code{uds} overlay adds the sidecar container and the shared volume. Autoscaling uses a per-pod concurrency target of 1 and a target burst capacity of 0 in every mode, so that scaling is observable at laptop request rates (decision 0003).
+
+\textbf{Engineering.} All versions are pinned in \code{deploy/versions.env}. CI runs the client, sidecar and experiment tests, linters, and validates the manifests of all four modes against the Kubernetes and custom-resource schemas. Seven decision records in \code{docs/decisions/} document every choice that affects the results.
+
+\section{Deployment}
+\label{sec:deployment}
+
+The prototype targets Knative, an open-source serverless platform. It needs Docker, Go, kind, kubectl, helm, k6, Python~3 and make; on Ubuntu or WSL2, \code{scripts/install-tools-linux.sh} installs the pinned versions, and \code{make check-tools} checks them. The whole system is created and checked with five commands:
+
+\noindent\begin{minipage}{\linewidth}
+\begin{verbatim}
+make up-full          # kind cluster with Knative, Kafka, PostgreSQL, Jaeger, Prometheus
+make build            # build the function and sidecar images, load them into kind
+make deploy MODE=uds  # deploy both functions: none | otel-sync | otel-batch | uds
+make deploy-eventing  # connect Kafka to order-writer with a KafkaSource
+make smoke            # send an order, check one database row and one complete trace
+\end{verbatim}
+\end{minipage}
+
+\code{make up-full} needs about 6\,GB of Docker memory; \code{make up-kafka} leaves out monitoring and needs 4\,GB. Jaeger's UI is at \code{localhost:16686}, Grafana at \code{localhost:3000} with a dashboard for the metrics of Experiment 3, and orders are sent to the gateway at \code{localhost:8080}. To use the system on an existing Knative cluster, push the three images to a registry, enable the Knative feature flags \code{multi-container} and \code{kubernetes.\allowbreak podspec-\allowbreak volumes-\allowbreak emptydir}, and apply an overlay with \code{kubectl apply -k deploy/functions/overlays/uds}.
+
+The evaluation is automated: \code{experiments/run\_all.sh} checks the machine and the cluster, runs E1, E2 and E3 unattended, repeats failed runs and writes the analysis. Each experiment can also be run on its own (\code{python3 experiments/exp1-latency/run\_e1.py}, and likewise for E2 and E3), continued after an interruption with \code{--resume}, and analysed with \code{make analyze}. The raw data of the final runs is in \code{experiments/final-results/raw-data.tar.xz}; unpacking it and running \code{make analyze} recreates every table and figure of this report.
+
+\section{Evaluation Method}
+\label{sec:method}
+
+\subsection{KPIs}
+
+Table~\ref{tab:kpis} lists the KPIs of the proposal and their results. Overhead is always a mode's mean execution time minus that of \code{none} at the same rate, computed per repetition from that repetition's runs, so runs close in time are compared. Values are the mean over the repetitions; ranges give the lowest and highest.
+
+\textbf{Justification of the targets.} Each target follows from what its KPI has to show. K1's 3\,ms is 6\,\% of a 50\,ms request, the longest for which K3 applies, so tracing stays a small cost even for short functions. K2's 95\,\% tolerates isolated lost spans but not the loss of the last buffered batch that RQ2 is about, which would remove far more than 5\,\% of a burst's spans. K3's 10\,\% is a difference large enough to matter for a latency objective; the measured variation between repetitions, at most about 5 percentage points in the reduction against \code{otel-batch}, confirms that it lies above the noise. Against \code{otel-batch}, which already exports in the background, we only require comparable latency, a p95 at most 10\,\% higher. K4's 50\,\% requires that most of the overhead comes from the export, the part the sidecar moves out of the function; if creating spans dominated, a sidecar wouldn't be worth its cost. K5's 40\,MB is under a third of 128\,MB, the smallest memory setting of AWS Lambda, so the sidecar never dominates the memory of a small function.
+
+\subsection{Experiments}
+
+\textbf{E1, latency (RQ1).} All four modes, constant arrival rate of 10, 30 and 50\,req/s on \code{order-api} for 5 minutes after a discarded 1-minute warm-up, 4 repetitions: 48 runs. Pods stay warm (\code{min-scale} 1). The runner reads the functions' timers directly from each pod before, during and after the load; k6 gives the HTTP percentiles and errors. E1 also times the client's send path inside the function image.
+
+\textbf{Separating the sidecar from the library.} \code{uds} differs from the OpenTelemetry modes in two ways: it uses our own client library, and it exports from a sidecar. The measurements are arranged so that each effect can be attributed. \code{otel-batch} uses the same OpenTelemetry SDK as \code{otel-sync} and only moves the export off the request path, so the difference between these two is the effect of where the export runs, with the library held constant. The send-path benchmark measures our client's own cost in isolation. The crash case of E2 isolates the separate process: a span survives there only if it has left the function before the kill, which no export from a buffer inside the function can ensure.
+
+\textbf{E2, trace completeness (RQ2).} The three traced modes, 3 repetitions of three cases, 200 orders per run from 20 virtual users, starting from zero pods: 27 runs. \emph{Scale-to-zero}: no traffic after the burst until Knative removes all pods. \emph{Pending}: \code{otel-batch} and the sidecar get the same 300\,s export delay and a batch size of 4096, so every span of the burst is still in memory; once all orders are in PostgreSQL, the runner deletes the pods, which sends SIGTERM after the queue-proxy has drained. \emph{Crash}: like pending, but every function process is first killed with SIGKILL, as an out-of-memory kill or a crash would, while the sidecar keeps running. Jaeger is queried for every expected span 30\,s after the pods are gone.
+
+\textbf{E3, resources (RQ3).} All four modes, a stepped open arrival-rate load~\cite{k6-open} of 10, 25, 50, 75, 100 and 150\,req/s, 2 minutes per step after a 2-minute warm-up, 4 repetitions: 16 runs. An open model keeps the rate fixed, so slower requests raise concurrency. Prometheus provides container memory and CPU, Knative's observed concurrency and desired and actual replicas. Step averages leave out the first 60\,s of each step, because Knative averages concurrency over that window~\cite{kpa}. K7 integrates the working-set memory of all function and sidecar containers over the run.
+
+\textbf{Common rules.} Every mode gets identical Knative settings: \code{max-scale} 5 per function, and \code{min-scale} 1 in E1 and E3 and 0 in E2. Each repetition runs every mode once, starting with a different mode, so a machine that slowly changes state doesn't favour one mode. Jaeger is restarted before every E1 and E3 run, and after each run 300 random orders are checked for all four spans. The client and sidecar log their span counts, and every run records its commit, machine and settings.
+
+\textbf{Reference machine.} All final runs ran on one laptop (Intel Core i7-1165G7, 8 threads, 16\,GB, Ubuntu 24.04, native Docker) from 31 December 2026, 13:27, to 1 January 2027, 01:52, with nothing else running. All 91 runs completed. In one E3 run, 1 of 52,599 requests was not accepted; following our protocol it was repeated, and using the original would change no verdict.
+
+\section{Results}
+\label{sec:results}
+
+\begin{table}[!htbp]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}l l Y l@{}}
+\toprule
+KPI & Target & Result & Verdict\\
+\midrule
+K1 in-function overhead of \code{uds} & $<3$\,ms per order & 0.36--0.47\,ms per order (both functions); send path 0.064\,ms & Met\\
+K2 spans captured at termination & $\geq 95\,\%$ & 100\,\% in all three cases & Met\\
+K3 p95 response vs \code{otel-sync} & $\geq 10\,\%$ lower & 44--46\,\% lower & Met\\
+K3 p95 response vs \code{otel-batch} & comparable (${\leq}\,10\,\%$ higher) & 2--4\,\% lower & Met\\
+K4 \code{otel-sync} overhead removed & $\geq 50\,\%$ & 94--95\,\% (\code{order-api}), 93--95\,\% (\code{order-writer}) & Met\\
+K5 sidecar memory & $<40$\,MB RSS & 8.0\,MB peak per sidecar; 22.8 millicores in total & Met\\
+K6 concurrency, replicas, cluster use & compared & extra \code{order-api} pods only with \code{otel-sync}, at 150\,req/s & Reported\\
+K7 memory per 100k requests & compared & \code{none} 138, \code{uds} 157, \code{otel-batch} 168, \code{otel-sync} 171\,GB$\cdot$s & Reported\\
+\bottomrule
+\end{tabularx}
+\caption{KPIs of the proposal and the results of the final runs. Ranges span the request rates of E1.}
+\label{tab:kpis}
+\end{table}
+
+\subsection{E1: Latency (RQ1)}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/e1-overhead.png}
+\caption{E1: execution time each mode adds to \code{none} inside \code{order-api} (left) and \code{order-writer} (right), per request rate. Bars are the mean of 4 repetitions, whiskers the lowest and highest.}
+\label{fig:e1-overhead}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/e1-response-latency.png}
+\caption{E1: \code{order-api} HTTP response time as seen by k6, median (left) and 95th percentile (right), per mode and rate.}
+\label{fig:e1-latency}
+\end{figure}
+
+Figure~\ref{fig:e1-overhead} shows the time each mode adds inside the functions. \code{otel-sync} adds 3.6--4.4\,ms in \code{order-api} and 2.4--4.2\,ms in \code{order-writer}, because every span waits for its export to Jaeger. \code{otel-batch} adds about 0.3\,ms per function and \code{uds} 0.16--0.27\,ms, so \code{uds} is the cheapest traced mode at every rate. Summed over both functions, \code{uds} costs 0.36--0.47\,ms per order (K1). Timed in isolation in the function image, the client's complete work for the four spans (IDs, clock reads, JSON encoding and sending) takes only 0.064\,ms on average (0.10\,ms if all four take their 99th percentile); the rest of the overhead appears only under load inside the pod, and we did not break it down further. K1 is practically the same without the Kafka publish (0.35--0.48\,ms), so the publish, which varied by less than 0.1\,ms between modes, doesn't distort it. \code{uds} removes 93--95\,\% of the overhead of \code{otel-sync} in both functions (K4). Attributing the speedup as described in Section~\ref{sec:method}: with the OpenTelemetry SDK held constant, moving the export off the request path (\code{otel-sync} to \code{otel-batch}) already removes 88--93\,\% of the overhead. The speedup therefore comes mainly from where the export runs, not from the library. The library and the separate process together account only for the remaining 0.04--0.15\,ms between \code{otel-batch} and \code{uds}. The overhead of \code{otel-sync} shrinks as the rate rises, probably because connections and CPU frequency stay warmer under load; we did not measure the cause.
+
+Figure~\ref{fig:e1-latency} shows the effect at the HTTP level. \code{none} answers in about 4.5--4.8\,ms at the median and 5.2--5.4\,ms at the 95th percentile, well under K3's 50\,ms validity limit. \code{otel-sync} nearly doubles both (p95 9.9--10.7\,ms), while \code{otel-batch} and \code{uds} stay within 0.5\,ms of \code{none}. On average, the p95 of \code{uds} is 44--46\,\% below \code{otel-sync} and 2--4\,\% below \code{otel-batch}, and it is lower than both in every repetition (K3). All modes sustained the offered rate with no failed request. \textbf{Answer to RQ1:} writing spans to the local socket saves nearly all of the in-function cost of synchronous export, about 4\,ms per request and function here, and is slightly faster than background export.
+
+\subsection{E2: Trace Completeness (RQ2)}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/e2-completeness.png}
+\caption{E2: share of the expected spans found in Jaeger (left) and of orders with all four spans (right), per case and mode; 600 orders and 2,400 expected spans per bar. The dashed line is K2's target of 95\,\%.}
+\label{fig:e2}
+\end{figure}
+
+Figure~\ref{fig:e2} shows what reached Jaeger after the pods were gone. After a normal scale-down and in the pending case, every mode delivered all 2,400 expected spans. This includes \code{otel-batch} with every span still buffered when the pods stopped: Knative drains requests for about 30\,s and then sends SIGTERM, and the Python process, which runs as PID~1 in the container, exits normally and the OpenTelemetry SDK exports its buffer on exit. The sidecar likewise drained the socket and flushed on SIGTERM. The designs differ only in the crash case. \code{otel-batch} lost all 2,400 spans, because they were in the memory of the killed process, while \code{uds} delivered all of them, because they had already left the function and the sidecar survived. \code{otel-sync} delivered everything in all cases because it never holds a finished span, at the latency cost shown in E1. Across all E2 runs, the client and sidecars of \code{uds} dropped no span, and no span was lost while a pod started. \textbf{Answer to RQ2:} with a clean SIGTERM, in-function batch export loses nothing either, so the sidecar's advantage lies in unclean terminations. It comes from the sidecar, not from the client library: the spans survive because they had left the function's process before the kill. The crash case uses a 300\,s export delay, so its 0\,\% is the worst case; with the SDK's default delay of 5\,s, \code{otel-batch} would lose only the spans of the last few seconds before a crash.
+
+\subsection{E3: Resources and Autoscaling (RQ3)}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/e3-replicas.png}
+\caption{E3: replicas of \code{order-api} (top) and \code{order-writer} (bottom) over one run, one line per repetition. Vertical lines mark the start of each step, labelled with its rate in req/s.}
+\label{fig:e3-replicas}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/e3-footprint.png}
+\caption{E3: memory of the function and sidecar containers. Left: K7 over the whole run, and the queue-proxy's share, which K7 leaves out. Right: mean memory per rate, with whiskers from the lowest to the highest repetition.}
+\label{fig:e3-footprint}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \code{none} & \code{otel-sync} & \code{otel-batch} & \code{uds}\\
+\midrule
+\code{order-api} concurrency at 100 / 150\,req/s & 0.26 / 0.35 & 0.46 / 0.55 & 0.29 / 0.39 & 0.27 / 0.36\\
+Runs with ${>}1$ \code{order-api} pod at 150\,req/s & 0 of 4 & 2 of 4 & 0 of 4 & 0 of 4\\
+Runs with ${>}1$ \code{order-writer} pod at 150\,req/s & 4 of 4 & 4 of 4 & 2 of 4 & 1 of 4\\
+Memory of functions and sidecars, 10--100\,req/s (MB) & 87--88 & 105--106 & 107--112 & 103--105\\
+Memory at 150\,req/s (MB) & 126 & 182 & 133 & 117\\
+Cluster CPU over the run (cores) & 0.79 & 1.01 & 0.83 & 0.84\\
+\code{order-writer} catches up after the load (s) & 30 & 54 & 36 & 31\\
+\bottomrule
+\end{tabular}
+\caption{E3: autoscaling and resources, mean of 4 repetitions.}
+\label{tab:e3}
+\end{table}
+
+Up to 100\,req/s every function stayed at one pod in every mode (Figure~\ref{fig:e3-replicas}). With a target of 1, Knative adds a pod at a concurrency of about 0.7, and even \code{otel-sync} reached only 0.46 at 100\,req/s (Table~\ref{tab:e3}). At 150\,req/s, \code{order-api} got a second or third pod only with \code{otel-sync}, in 2 of 4 runs, while its concurrency with \code{uds} stayed at the level of \code{none}. \code{order-writer} got a second pod in every mode, including \code{none}: at 150\,req/s it falls behind because the KafkaSource delivers one message at a time, so its replicas reflect the queue rather than tracing. It needed longest to catch up with \code{otel-sync}.
+
+Figure~\ref{fig:e3-footprint} shows the memory. Up to 100\,req/s, \code{uds} needs about 16\,MB more than \code{none} for the two pods, about as much as \code{otel-sync} and 4--6\,\% less than \code{otel-batch}: the sidecar costs about what the OpenTelemetry SDK costs inside the function. Each sidecar peaked at 8.0\,MB RSS, a fifth of K5's limit, and all sidecars together used 22.8 millicores; the sidecars held 15.7\,\% of the memory counted in K7. At 150\,req/s, \code{otel-sync}'s extra pods raise its memory to 182\,MB, against 117\,MB for \code{uds}. Over the whole run, \code{uds} therefore needs 157\,GB$\cdot$s per 100,000 requests, 8\,\% less than \code{otel-sync} and 14\,\% more than \code{none} (K7), and \code{otel-sync} used 20--28\,\% more cluster CPU than the other modes. \textbf{Answer to RQ3:} the sidecar is cheap, and its memory roughly equals that of in-function OpenTelemetry. Savings from avoided replicas appear only once synchronous export pushes a function past the scaling threshold, here from 150\,req/s; below that, tracing with the sidecar costs about 18--19\,\% more memory than no tracing.
+
+\section{Deviations from the Plan}
+\label{sec:deviations}
+
+All planned components are implemented. The feedback on the proposal is addressed in the design: realistic work per request (Section~\ref{sec:prototype}), justified KPI targets, and attributing the speedup to the sidecar or the library (Section~\ref{sec:method}, with the results in Section~\ref{sec:results}). Table~\ref{tab:deviations} lists where the prototype or the evaluation departs from the proposal and why; each deviation has a decision record in the repository.
+
+\begin{table}[!htbp]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}p{3.3cm} Y Y@{}}
+\toprule
+Plan & Change & Reason\\
+\midrule
+Client drops a span when the socket is full (CL4) & Spans that don't fit wait in a buffer of at most 1,000, emptied by a background thread; the request still never waits (decision 0006) & In a pod the socket's queue holds only 10 datagrams, so under CPU load the client dropped 298 of 4,000 spans in a test; with the buffer, none \\
+E2 stops pods by scale-down and with spans pending & A third case kills the function with SIGKILL while spans are pending (decision 0005) & Trials showed that \code{otel-batch} flushes on SIGTERM, so the planned cases could only show a tie; the crash case is reported separately as the worst case \\
+E3 at a stepped load (10--100\,req/s) & Steps up to 150\,req/s; target of 1 kept (decisions 0003, 0007) & Up to 100\,req/s no mode needs a second pod; 200\,req/s mostly measures the Kafka consumer \\
+Autoscaling settings left open & \code{min-scale} 1 in E1 and E3, 0 in E2; \code{max-scale} 5 everywhere (decision 0007) & Cold starts exceed the differences we measure; without a cap, a burst of 20 requests from zero started 13 pods per function \\
+``Comparable'' latency to \code{otel-batch} (K3) & Defined as a p95 at most 10\,\% higher (decision 0007) & The proposal gives no number \\
+Sidecar settings chosen by preliminary tests & The trials of 30 December served as these tests; the defaults were kept (decision 0007) & They lost no span up to 200\,req/s with at most 8.2\,MB; other values couldn't improve K2 \\
+Repetitions ``several'' & 4 in E1 and E3, 3 in E2 & Every mode takes every position in the order once \\
+Jaeger with in-memory storage & Memory limit raised from 512\,MiB to 1\,GiB, in every mode & At 150\,req/s a run holds about 52,000 traces; Jaeger's peak was 418\,MB with \code{otel-sync} \\
+Wait for the sidecar's socket at start-up (proposed as a fix for R1) & Not implemented (decision 0004 rejected) & No span was lost at start-up in any E2 run \\
+\bottomrule
+\end{tabularx}
+\caption{Deviations from the project proposal.}
+\label{tab:deviations}
+\end{table}
+
+\section{Limitations and Conclusion}
+\label{sec:limits}
+
+\textbf{Limitations.} All results come from one laptop running k6 and the cluster together, so they compare the modes with each other rather than predicting production numbers; we kept the machine idle, rotated the order of the modes and repeated every run, and the repetitions agree closely. The crash case is induced and uses a long export delay, so it shows the largest possible difference. The replica effect appears only at 150\,req/s with a concurrency target of 1, a setting chosen to make scaling visible at laptop rates, and only in part of the runs. Knative~1.24 doesn't support native Kubernetes sidecars, so the function and the sidecar receive SIGTERM at the same time; the sidecar handles this by reading until the socket is quiet. Relative effects, such as \code{otel-sync} doubling the response time, hold for short functions like ours and are smaller for longer ones (Section~\ref{sec:prototype}). A further mode that sends OpenTelemetry SDK spans through the sidecar would also split the remaining 0.04--0.15\,ms between the library and the separate process.
+
+\textbf{Conclusion.} Out-of-band tracing through a pod-local socket and a small Go sidecar meets every KPI of the proposal. It removes about 95\,\% of the in-function cost of synchronous OpenTelemetry export and responds as fast as background export, at under 0.5\,ms per order (RQ1). It keeps every span when Knative stops pods and, unlike in-function export, also when the function is killed (RQ2). It costs about 8\,MB per pod, roughly as much as the OpenTelemetry SDK inside the function, and saves replicas once synchronous export would push a function over the autoscaling threshold (RQ3). For teams that trace short Knative functions, it offers the latency of background export with better protection against lost spans.
+
+\begin{thebibliography}{99}
+\small
+\bibitem{nou2025} A.~N\~{o}u, S.~Talluri, A.~Iosup, and D.~Bonetta, ``Investigating performance overhead of distributed tracing in microservices and serverless systems,'' in \emph{Companion of the 16th ACM/SPEC International Conference on Performance Engineering (ICPE '25)}, pp.~162--166, ACM, 2025.
+\bibitem{kpa} Knative Authors, ``Knative Pod Autoscaler (KPA).'' \url{https://knative.dev/docs/serving/autoscaling/kpa-specific/}. Accessed: October 26, 2026.
+\bibitem{scale-to-zero} Knative Authors, ``Configuring scale to zero.'' \url{https://knative.dev/docs/serving/autoscaling/scale-to-zero/}. Accessed: October 31, 2026.
+\bibitem{kip82} Apache Kafka, ``KIP-82: Add record headers.'' \url{https://cwiki.apache.org/confluence/display/KAFKA/KIP-82+-+Add+Record+Headers}. Accessed: November 19, 2026.
+\bibitem{kafkasource} Knative Authors, ``Knative source for Apache Kafka.'' \url{https://knative.dev/docs/eventing/sources/kafka-source/}. Accessed: November 19, 2026.
+\bibitem{otel-python} OpenTelemetry Authors, ``opentelemetry.sdk.trace.export.'' \url{https://opentelemetry-python.readthedocs.io/en/stable/sdk/trace.export.html}. Accessed: November 19, 2026.
+\bibitem{w3c} W3C, ``Trace context,'' W3C Recommendation. \url{https://www.w3.org/TR/trace-context/}. Accessed: November 19, 2026.
+\bibitem{otel-go} OpenTelemetry Authors, ``OpenTelemetry Go: Exporters.'' \url{https://opentelemetry.io/docs/languages/go/exporters/}. Accessed: November 19, 2026.
+\bibitem{kind} Kubernetes Authors, ``kind: Kubernetes in Docker.'' \url{https://kind.sigs.k8s.io/}. Accessed: November 19, 2026.
+\bibitem{k6-open} Grafana Labs, ``Open and closed models.'' \url{https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/}. Accessed: November 20, 2026.
+\end{thebibliography}
+
+\end{document}

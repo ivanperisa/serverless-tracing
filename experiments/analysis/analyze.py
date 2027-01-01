@@ -609,26 +609,68 @@ def draw_e2(plt, runs, out):
     )
 
 
+def step_average(run, series, rate):
+    """Mean of summed series over a run's step at this rate, without the first SETTLE_SECONDS."""
+    step = next((step for step in run.get("steps", []) if step["rate"] == rate), None)
+    if step is None:
+        return None
+    return average(series, step["start"] + SETTLE_SECONDS, step["end"])
+
+
 def draw_e3(plt, runs, out):
     modes = [mode for mode in MODES if any(run["mode"] == mode for run in runs)]
+    # Replicas of both functions: most extra pods at the highest rate were order-writer's.
     figure, axes = plt.subplots(
-        1, len(modes), figsize=(10, 3.2), layout="constrained", sharey=True, squeeze=False
+        2,
+        len(modes),
+        figsize=(10, 5.2),
+        layout="constrained",
+        sharex=True,
+        sharey=True,
+        squeeze=False,
     )
-    for axis, mode in zip(axes[0], modes, strict=True):
-        for run in (run for run in runs if run["mode"] == mode):
-            points = samples(revision(run, "replicas", "order-api"))
-            if points:
-                times = [(timestamp - run["start"]) / 60 for timestamp, _ in points]
-                axis.step(
-                    times, [value for _, value in points], where="post", color=COLORS[mode], lw=2
-                )
-        style(axis, "order-api replicas" if mode == modes[0] else "")
-        axis.set_title(mode, loc="left", fontsize=10, color=INK)
-        axis.set_xlabel("Minutes", color=MUTED, fontsize=9)
-    axes[0][0].set_ylim(bottom=0)  # After drawing, because the panels share this axis.
-    finish(figure, [], "E3: replicas under stepped load, one line per run", out / "e3-replicas.png")
+    for row, function in enumerate(FUNCTIONS):
+        for axis, mode in zip(axes[row], modes, strict=True):
+            cell = [run for run in runs if run["mode"] == mode]
+            for run in cell:
+                points = samples(revision(run, "replicas", function))
+                if points:
+                    times = [(timestamp - run["start"]) / 60 for timestamp, _ in points]
+                    values = [value for _, value in points]
+                    axis.step(times, values, where="post", color=COLORS[mode], lw=1.5, alpha=0.8)
+            # Where each rate starts, from the first run (every run uses the same steps).
+            if cell:
+                for step in cell[0].get("steps", []):
+                    start = (step["start"] - cell[0]["start"]) / 60
+                    axis.axvline(start, color="#e6e6e6", lw=1, zorder=0)
+                    if row == 0:
+                        axis.annotate(
+                            str(step["rate"]),
+                            (start, 1),
+                            xycoords=("data", "axes fraction"),
+                            xytext=(2, -2),
+                            textcoords="offset points",
+                            va="top",
+                            fontsize=7,
+                            color=MUTED,
+                        )
+            style(axis, f"{function} replicas" if mode == modes[0] else "")
+            if row == 0:
+                axis.set_title(mode, loc="left", fontsize=10, color=INK)
+            else:
+                axis.set_xlabel("Minutes", color=MUTED, fontsize=9)
+    axes[0][0].set_ylim(0, None)  # After drawing, because the panels share this axis.
+    finish(
+        figure,
+        [],
+        "E3: replicas under stepped load, one line per run (numbers: req/s of each step)",
+        out / "e3-replicas.png",
+    )
 
-    figure, axis = plt.subplots(figsize=(6, 3.8), layout="constrained")
+    # Memory: the whole run (K7) and the mean per rate, which decision 0007 asks for.
+    figure, (left, right) = plt.subplots(
+        1, 2, figsize=(10, 3.8), layout="constrained", gridspec_kw={"width_ratios": [1, 1.3]}
+    )
     values = {
         ("Function + sidecar (K7)", mode): [
             k7(run, "function", "sidecar") for run in runs if run["mode"] == mode
@@ -639,8 +681,47 @@ def draw_e3(plt, runs, out):
         ("queue-proxy", mode): [k7(run, "queue-proxy") for run in runs if run["mode"] == mode]
         for mode in modes
     }
-    grouped_bars(axis, ["Function + sidecar (K7)", "queue-proxy"], values, "GB·s", 0)
-    finish(figure, [axis], "E3: memory per 100,000 requests", out / "e3-footprint.png")
+    grouped_bars(
+        left, ["Function + sidecar (K7)", "queue-proxy"], values, "GB·s per 100k requests", 0
+    )
+    left.set_title("Whole run", loc="left", fontsize=10, color=INK)
+
+    rates = sorted({step["rate"] for run in runs for step in run.get("steps", [])})
+    for mode in modes:
+        means, lows, highs, xs = [], [], [], []
+        for rate in rates:
+            per_run = [
+                step_average(run, containers(run, "memory_bytes", "function", "sidecar"), rate)
+                for run in runs
+                if run["mode"] == mode
+            ]
+            per_run = [value / MB for value in per_run if value is not None]
+            if per_run:
+                xs.append(rate)
+                means.append(mean(per_run))
+                lows.append(mean(per_run) - min(per_run))
+                highs.append(max(per_run) - mean(per_run))
+        right.errorbar(
+            xs,
+            means,
+            yerr=[lows, highs],
+            color=COLORS[mode],
+            marker="o",
+            markersize=5,
+            lw=2,
+            capsize=3,
+            label=mode,
+        )
+    right.set_xticks(rates, [str(rate) for rate in rates])
+    right.set_xlabel("Requests per second", color=MUTED, fontsize=9)
+    style(right, "MB, functions and sidecars")
+    right.set_ylim(bottom=0)
+    right.set_title(
+        "Mean per rate, whiskers: lowest and highest run", loc="left", fontsize=10, color=INK
+    )
+    finish(
+        figure, [left, right], "E3: memory of the functions and sidecars", out / "e3-footprint.png"
+    )
 
 
 # --- Main ---------------------------------------------------------------------------------------
